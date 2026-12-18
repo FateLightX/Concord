@@ -1,5 +1,5 @@
 .DS_Store
-/build/
-/release/
+/luci-app-concord/build/
+/luci-app-concord/release/
 *.pyc
 __pycache__/

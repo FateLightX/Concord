@@ -1,6 +1,6 @@
 <div align="center">
 
-# Nikki Concord
+# Concord
 
 **Experimental OpenWrt port evaluating the Rust Concord core · Based on OpenWrt Nikki**
 
@@ -17,7 +17,14 @@
 > - **Intended use & compliance**: This repository only contains open-source integration, build, and packaging scripts. It **does not** include, provide, host, or endorse any proxy nodes, subscriptions, or third-party network services. All code and prebuilt artifacts are provided **"AS IS"** without warranty of any kind, strictly for lawful technical learning, benchmarking, and research. Users assume all risks and responsibility for complying with applicable local laws and regulations.
 > - **No affiliation**: This project is independent and not affiliated with or endorsed by OpenWrt, OpenWrt Nikki, Concord, or Zashboard. All upstream copyrights and licenses remain with their respective authors.
 
-This package ports [OpenWrt Nikki](https://github.com/nikkinikki-org/OpenWrt-nikki)'s service scripts and LuCI UI into a separate namespace (**Services → Nikki Concord**, isolated UCI config and nftables table) bundled with the [Concord](https://github.com/concord-net/concord) core and [Zashboard](https://github.com/Zephyruso/zashboard) for side-by-side evaluation.
+This package ports [OpenWrt Nikki](https://github.com/nikkinikki-org/OpenWrt-nikki)'s service scripts and LuCI UI into a separate namespace (**Services → Concord**, isolated UCI config and nftables table) bundled with the [Concord](https://github.com/concord-net/concord) core and [Zashboard](https://github.com/Starfie1d1272/zashboard) for side-by-side evaluation.
+
+The OpenWrt package identifier is `luci-app-concord`.
+
+Build scripts, package files, tests, and upstream patches are grouped under [`luci-app-concord/`](luci-app-concord/). The regular workflow extracts the prebuilt core from an OpenWrt package in a Nikki-Concord Release. From that directory, run `python3 update-assets.py` and `python3 fetch-core.py aarch64-unknown-linux-musl`. For x86_64, run `python3 fetch-core.py x86_64-unknown-linux-musl --output-dir build/x86_64`. The importer verifies the upstream package SHA-256, core version and ELF architecture, then downloads the Tailscale library pinned by the core manifest. `build-core.sh` remains an optional source-development workflow.
+
+LuCI checks for a new app package and upgrades the bundled core with it.
+**Check App & Concord Core Update** uses the existing updater to install a new `luci-app-concord` package, which carries the matching Concord core. The core therefore updates with the package.
 
 ---
 
@@ -34,15 +41,15 @@ The comparison below records RSS, request completion, and throughput for both de
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-en-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/benchmark-en-light.svg" />
-  <img alt="Nikki Concord flash and memory footprint comparison" src="assets/benchmark-en-light.svg" width="100%" />
+  <img alt="Concord flash and memory footprint comparison" src="assets/benchmark-en-light.svg" width="100%" />
 </picture>
 
-**Daily observation on Linksys E8450**: Nikki Concord r27 used roughly **28–34 MiB RSS**; the chart's idle and peak figures come from an isolated ~50-second load test on OpenWrt 25.12.6.
+**Daily observation on Linksys E8450**: Concord r27 used roughly **28–34 MiB RSS**; the chart's idle and peak figures come from an isolated ~50-second load test on OpenWrt 25.12.6.
 
 <details>
 <summary>View detailed numbers and benchmark conditions</summary>
 
-| Metric | Original Nikki 1.26.2 + Mihomo v1.19.34 | Nikki Concord (r27) | Difference |
+| Metric | Original Nikki 1.26.2 + Mihomo v1.19.34 | Concord (r27) | Difference |
 | :--- | ---: | ---: | ---: |
 | **Flash** (uncompressed installed files) | **54.82 MiB** | **29.51 MiB** | **-25.31 MiB (-46.2%)** |
 | **Memory** (combined service RSS) | Idle **46.58 MiB** · Peak **79.49 MiB** | Idle **16.23 MiB** · Peak **18.58 MiB** | Idle **-30.35 MiB** · Peak **-60.91 MiB** |
@@ -57,10 +64,13 @@ The comparison below records RSS, request completion, and throughput for both de
 
 Full protocol and field list: [Concord compatibility](https://github.com/concord-net/concord/blob/3eb1c48768551095ed85057169bfd1ab760c0261/docs/compatibility.md).
 
-- **Tailscale (`mesh.tailscale`)**: In either LuCI interface, open Proxy Config → Tailscale to download and enable the component. The component is a separate download and uses the same package variant. Toggling the setting restarts a running service. Enabling Tailscale preloads the verified library when Concord starts, and joins a tailnet via `mesh.tailscale` (`enable: true`) in YAML (following upstream Concord, replacing the legacy `proxies: type: tailscale` form). If an upgrade changes the component checksum, download the matching component from the same settings panel. Build the component with a musl C compiler and `CONCORD_TSNET_MUSL=1 crates/tsnet/go/build.sh` (using the Go version required by `crates/tsnet/go/go.mod`). Build a dynamic musl core with `--features jemalloc` (set `JEMALLOC_SYS_WITH_LG_PAGE=12` when cross-compiling `aarch64` to match OpenWrt 4 KiB pages) and the component hash pinned using `CONCORD_TSNET_SHA256`. Use `build-root.py --tsnet <library> --tsnet-assets <directory> --release-version <version>` to generate the download asset and its package manifest. Attach the asset to the same GitHub Release as the regular packages.
-- **Mainland China IP bypass**: Both LuCI views show the CNIP and CNIPv6 sources under Proxy Config → Bypass and can refresh the lists daily at a chosen router-local time. Both sets use the same upstream list, split by address family.
-- **Router-local proxying with custom firewall rules**. Nikki Concord reserves bit `0x40000000` of `ct mark` to bypass its own outbound connections under local TCP TPROXY and direct subscription retries under local TCP TPROXY or TUN. Direct subscription download processes use group ID `9913`. Other firewall rules should preserve this connection-mark bit and copy only their own bits between connection and packet marks. Other services should use their own group IDs.
+- **Tailscale (`mesh.tailscale`)**: In LuCI, open Proxy Config → Tailscale to download and enable the component. The component is a separate download and uses the same package variant. Toggling the setting restarts a running service. Enabling Tailscale preloads the verified library when Concord starts, and joins a tailnet via `mesh.tailscale` (`enable: true`) in YAML (following upstream Concord, replacing the legacy `proxies: type: tailscale` form). If an upgrade changes the component checksum, download the matching component from the same settings panel. Build the component with a musl C compiler and `CONCORD_TSNET_MUSL=1 crates/tsnet/go/build.sh` (using the Go version required by `crates/tsnet/go/go.mod`). Build a dynamic musl core with `--features jemalloc` (set `JEMALLOC_SYS_WITH_LG_PAGE=12` when cross-compiling `aarch64` to match OpenWrt 4 KiB pages) and the component hash pinned using `CONCORD_TSNET_SHA256`. Use `luci-app-concord/build-root.py --tsnet <library> --tsnet-assets <directory> --release-version <version>` to generate the download asset and its package manifest. Attach the asset to the same GitHub Release as the regular packages.
+- **Mainland China IP bypass**: LuCI shows the CNIP and CNIPv6 sources under Proxy Config → Bypass and can refresh the lists daily at a chosen router-local time. Both sets use the same upstream list, split by address family.
+- **Router-local proxying with custom firewall rules**. Concord reserves bit `0x40000000` of `ct mark` to bypass its own outbound connections under local TCP TPROXY and direct subscription retries under local TCP TPROXY or TUN. Direct subscription download processes use group ID `9913`. Other firewall rules should preserve this connection-mark bit and copy only their own bits between connection and packet marks. Other services should use their own group IDs.
 - **Dashboard & Automatic Tiered Reload**: Non-loopback controllers require an API secret. Zashboard updates are checked for Concord compatibility, and a rejected update leaves the current dashboard in place. Reloads now automatically choose hot reload (nodes/subscriptions/groups/rules), atomic nftables update (firewall rules), route refresh (routing options), or a guarded full restart (TUN/controller/procd changes). Upgrading users who previously left legacy `fast_reload` disabled will also enter automatic mode by default; enable **Always Full Restart** (`option force_restart '1'`) if you want every reload to perform a full restart.
+- **Bundled GeoX and Zashboard GeoIP data**: `update-assets.py` refreshes and verifies the latest MetaCubeX GeoSite, GeoIP and ASN files, the latest Zashboard release, and its GeoLite2 Country and DB-IP City databases. Packages include these snapshots. Concord seeds its persistent core data directory on first use and checks GeoX updates every 24 hours by default. Zashboard reads its default country, ASN and city databases from local dashboard assets. The full snapshot is about **85 MB**, including roughly **57 MB** for compressed DB-IP City data.
+
+The package records the core version, binary SHA-256, and the upstream Release provenance for imported cores. The source baseline and OpenWrt patches live under `luci-app-concord/core/`. Source development can build the musl core for each target architecture with `build-core.sh`.
 
 ---
 
@@ -68,6 +78,6 @@ Full protocol and field list: [Concord compatibility](https://github.com/concord
 
 | Project | Role | Notes |
 | :--- | :--- | :--- |
-| [**OpenWrt Nikki**](https://github.com/nikkinikki-org/OpenWrt-nikki) | Service scripts and LuCI base | v1.26.2 source and license retained in this repo, with v1.27.0's TUN route-restore hotplug, nftables set flags, and sysupgrade cache-retention fixes adapted |
-| [**Concord**](https://github.com/concord-net/concord) | Rust network core | Pinned revision and patches under `core/`; third-party licenses retained |
-| [**Zashboard v3.30.0**](https://github.com/Zephyruso/zashboard/releases/tag/v3.30.0) | Bundled web dashboard | Original license and notices retained |
+| [**OpenWrt Nikki**](https://github.com/nikkinikki-org/OpenWrt-nikki) | Service scripts and LuCI base | Port based on v1.26.2, with v1.27.0's TUN route-restore hotplug, nftables set flags, and sysupgrade cache-retention fixes adapted; runtime configuration and service namespaces use Concord |
+| [**Concord**](https://github.com/concord-net/concord) | Rust network core | Pinned revision and patches under `luci-app-concord/core/`; third-party licenses retained |
+| [**Starfie1d1272/Zashboard v3.31.0**](https://github.com/Starfie1d1272/zashboard/releases/tag/v3.31.0) | Bundled web dashboard | Uses `dist-no-fonts.zip`; MIT license and third-party notices retained |

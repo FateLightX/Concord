@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-18T19:38:53+00:00",
+  "core_geo": {
+    "repository": "MetaCubeX/meta-rules-dat",
+    "release": "latest",
+    "published_at": "2026-12-18T01:39:21Z"
+  },
+  "geolite": {
+    "repository": "P3TERX/GeoLite.mmdb",
+    "commit": "614d7eb78b241fe49f1b86ce48fa2fe367272f43",
+    "updated_at": "2026-12-16T12:05:43Z",
+    "license": "CC-BY-SA-4.0"
+  },
+  "dbip_city": {
+    "package": "dbip-city-lite",
+    "version": "1.0.20",
+    "license": "CC-BY-4.0",
+    "integrity": "sha512-lOvVaw5ubswH4MTxYw4WhYeovQ51b3QLQgpiHlnU5nXY/LCHK7LGIa74YWn55ziCylh67J3QYZh8dZfmEOEkHw=="
+  },
+  "files": {
+    "geosite.dat": {
+      "size": 4360102,
+      "sha256": "4bcc438ebd2a3508b99279bb384add33247c9138b20d88dc79aac8bdd0fb5ab9",
+      "source": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+    },
+    "geoip.metadb": {
+      "size": 8537284,
+      "sha256": "430849352b333e181ed14b93a49b0500ca4160a7fbca50f4d2dd93dd6cd0fb76",
+      "source": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
+    },
+    "GeoLite2-ASN.mmdb": {
+      "size": 9112934,
+      "sha256": "f539e23a2dfedeecfafe85b188fe22e647352dd3760f469d709f3ce2e7f2ea8e",
+      "source": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+    },
+    "GeoLite2-Country.mmdb": {
+      "size": 3405558,
+      "sha256": "9b4005b7b5ffc2d5dc30cf61cac28785b84190b187cc5236052b0c7fbb29947c",
+      "source": "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/614d7eb78b241fe49f1b86ce48fa2fe367272f43/GeoLite2-Country.mmdb"
+    },
+    "dbip-city-lite.mmdb.gz": {
+      "size": 59488534,
+      "sha256": "9d04994aff5295a26485012de9ef78510b62d2855f23b770f6934235afc12ae4",
+      "source": "https://registry.npmjs.org/dbip-city-lite/-/dbip-city-lite-1.0.20.tgz",
+      "package_version": "1.0.20",
+      "package_integrity": "sha512-lOvVaw5ubswH4MTxYw4WhYeovQ51b3QLQgpiHlnU5nXY/LCHK7LGIa74YWn55ziCylh67J3QYZh8dZfmEOEkHw==",
+      "package_sha256": "7bf4b7177918c64013b2ef0fdf9e7c3b3dfdd6b0dcb0151f3cf4aa2d7e360522",
+      "license": "CC-BY-4.0"
+    }
+  }
+}
