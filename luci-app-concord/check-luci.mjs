@@ -78,6 +78,8 @@ assert.ok(acl['luci-app-concord'].write.ubus['luci.concord'].includes('delete_pr
 assert.equal(acl['luci-app-concord'].write.ubus.rc, undefined);
 for (const section of ['app', 'profile', 'mixin', 'proxy', 'editor', 'log']) {
     const source = await readFile(resources + '/view/concord/' + section + '.js', 'utf8');
+    assert.match(source, /^'require view';$/m, section + ' must import the LuCI View class');
+    assert.match(source, /return view\.extend\(/, section + ' must extend View');
     assert.match(source, /require tools\.concord/);
     assert.doesNotMatch(source, /[\x27\x22]nikki[\x27\x22]/);
     assert.doesNotMatch(source, /concord_ui_mode|Switch to Modern UI|Switch to Classic UI/);

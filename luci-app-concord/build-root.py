@@ -2989,8 +2989,6 @@ const callDeleteProfile = rpc.declare({
             return node;
         });""")
         elif source.name == "mixin.js":
-            # The outer view owns LuCI's load, render and native Save/Apply lifecycle.
-            text = replace_once(text, "'require view';", "'require baseclass as view';")
             text = replace_once(
                 text,
                 """    load: function () {
