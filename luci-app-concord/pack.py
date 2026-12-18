@@ -29,19 +29,6 @@ if not version or arch not in machines:
     raise SystemExit(f"Unsupported package version or architecture in {destination.name}")
 
 core_dir = root / "usr/libexec/concord"
-bundled = core_dir / "libconcord_tsnet.so"
-if bundled.exists() or bundled.is_symlink():
-    raise SystemExit("Tailscale is a separate download asset and must not be bundled")
-manifest = core_dir / "tsnet-manifest"
-if manifest.is_file():
-    expected_cpu = "x86_64" if arch == "x86_64" else "aarch64"
-    fields = manifest.read_text().split()
-    if (len(fields) != 4 or fields[:2] != [f"v{version}", expected_cpu]
-            or not re.fullmatch(r"[a-f0-9]{64}", fields[2])
-            or not re.fullmatch(r"[1-9][0-9]{0,7}", fields[3])
-            or int(fields[3]) > 64 * 1024 * 1024):
-        raise SystemExit("Tailscale download metadata does not match the package version and architecture")
-
 core = root / "usr/libexec/concord/concord"
 core_stream = core.open("rb") if core.exists() else gzip.open(core.with_suffix(".gz"), "rb")
 host_paths = re.compile(

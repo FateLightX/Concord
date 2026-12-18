@@ -161,16 +161,10 @@ fi
 if [ "$core_bin" != "$runtime/concord" ]; then
     rm -f "$runtime/concord"
 fi
-export CONCORD_TSNET_EXPLICIT=1
-unset CONCORD_TSNET_LIB CONCORD_TSNET_PRELOADED
 # These names are part of the upstream core binary interface.
 export NIKKIC_CONTROLLER_CONFIG="$controller_profile"
 mkdir -p "$runtime/health"
 chmod 700 "$runtime/health"
 export NIKKIC_STATUS_SOCKET="$runtime/health/status.sock"
-if [ -f "${CONCORD_TSNET_DIR:-/etc/concord/tsnet}/enabled" ] &&
-    tsnet_lib=$("$(dirname "$0")/tailscale.sh" path); then
-    export CONCORD_TSNET_LIB="$tsnet_lib" CONCORD_TSNET_PRELOADED=1
-    LD_PRELOAD="$tsnet_lib" exec "$core_bin" "$@"
-fi
+
 exec "$core_bin" "$@"

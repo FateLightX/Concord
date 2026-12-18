@@ -23,8 +23,8 @@ USER_AGENT = "luci-app-concord-core-import"
 MAX_PACKAGE = 96 * 1024 * 1024
 MAX_CORE = 96 * 1024 * 1024
 ARCHES = {
-    "aarch64-unknown-linux-musl": ("aarch64", 183, "aarch64", "aarch64_cortex-a53"),
-    "x86_64-unknown-linux-musl": ("x86_64", 62, "x86_64", "x86_64"),
+    "aarch64-unknown-linux-musl": ("aarch64", 183, "aarch64_cortex-a53"),
+    "x86_64-unknown-linux-musl": ("x86_64", 62, "x86_64"),
 }
 
 
@@ -142,7 +142,7 @@ def verify_package_checksum(release_assets, package_asset, package_sha):
 def import_core(target, output_dir=BUILD):
     if target not in ARCHES:
         raise RuntimeError(f"Unsupported OpenWrt core target {target}")
-    core_cpu, machine, tsnet_cpu, package_arch = ARCHES[target]
+    core_cpu, machine, package_arch = ARCHES[target]
     release = fetch_json(API + "/releases/latest")
     version_tag = release.get("tag_name", "")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+", version_tag):
@@ -203,29 +203,6 @@ def import_core(target, output_dir=BUILD):
         core_version = read_payload("usr/libexec/nikkic/core-version").decode().strip()
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?", core_version):
             raise RuntimeError(f"Invalid packaged Concord core version: {core_version!r}")
-        tsnet_manifest = read_payload("usr/libexec/nikkic/tsnet-manifest").decode().split()
-        if len(tsnet_manifest) != 4:
-            raise RuntimeError("Upstream package has an invalid Tailscale manifest")
-        tsnet_tag, manifest_cpu, library_sha, library_size = tsnet_manifest
-        if (tsnet_tag != version_tag or manifest_cpu != tsnet_cpu
-                or not re.fullmatch(r"[a-f0-9]{64}", library_sha)
-                or not library_size.isdigit() or int(library_size) > MAX_CORE):
-            raise RuntimeError("Upstream Tailscale manifest does not match the selected target")
-        library_name = f"libconcord_tsnet-{tsnet_cpu}-{library_sha}.so"
-        library_asset = assets.get(library_name)
-        if library_asset is None:
-            raise RuntimeError(f"Release {version_tag} lacks the core-pinned {library_name}")
-        library_path = temp / library_name
-        actual_library_size, actual_library_sha = download(library_asset["browser_download_url"], library_path, MAX_CORE)
-        if actual_library_sha != library_sha or actual_library_size != int(library_size):
-            raise RuntimeError("Upstream Tailscale library failed its core manifest hash check")
-        library_bytes = library_path.read_bytes()
-        if (not library_bytes.startswith(b"\x7fELF\x02\x01")
-                or int.from_bytes(library_bytes[16:18], "little") != 3
-                or int.from_bytes(library_bytes[18:20], "little") != machine
-                or b"concord_openwrt_musl" not in library_bytes):
-            raise RuntimeError("The pinned Tailscale library is not an OpenWrt musl shared ELF")
-
         source_info = {
             "repository": REPOSITORY,
             "release_tag": version_tag,
@@ -237,10 +214,6 @@ def import_core(target, output_dir=BUILD):
             "core_version": core_version,
             "core_sha256": core_revision,
             "core_source_revision": None,
-            "tsnet_manifest": tsnet_tag,
-            "tsnet_asset": library_name,
-            "tsnet_sha256": library_sha,
-            "tsnet_size": actual_library_size,
             "target": target,
         }
         outputs = {
@@ -249,8 +222,6 @@ def import_core(target, output_dir=BUILD):
             output_dir / "concord.version": core_version.encode() + b"\n",
             output_dir / "concord.source-revision": b"unknown\n",
             output_dir / "concord-source.json": (json.dumps(source_info, indent=2) + "\n").encode(),
-            output_dir / "concord.tsnet-manifest": read_payload("usr/libexec/nikkic/tsnet-manifest"),
-            output_dir / "libconcord_tsnet.so": library_bytes,
         }
         for destination, data in outputs.items():
             temporary = destination.with_name(destination.name + ".tmp")
@@ -270,5 +241,5 @@ if __name__ == "__main__":
         raise SystemExit(f"Core import failed: {error}")
     print(
         f"Imported Concord {info['core_version']} ({info['core_sha256'][:12]}) "
-        f"from {info['release_tag']} for {info['target']}; bundled matching Tailscale library."
+        f"from {info['release_tag']} for {info['target']}."
     )

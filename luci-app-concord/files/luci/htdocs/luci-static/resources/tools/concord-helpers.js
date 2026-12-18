@@ -29,16 +29,7 @@ function formatShortStamp(raw, full) {
     return value;
 }
 
-function loadTailscalePanel(panel) {
-    return L.require('tools.concord-tailscale').then(function (tailscale) {
-        if (panel.isConnected) panel.replaceChildren(tailscale.render());
-    }).catch(function () {
-        panel.textContent = _('Could not load Tailscale settings. Reload the page to retry.');
-    });
-}
-
 return baseclass.extend({
     subscriptionSectionName: subscriptionSectionName,
-    formatShortStamp: formatShortStamp,
-    loadTailscalePanel: loadTailscalePanel
+    formatShortStamp: formatShortStamp
 });

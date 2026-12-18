@@ -26,9 +26,6 @@ rustup target list --installed | grep -qx "$target" || {
     exit 1
 }
 
-go_bin=${GO:-go}
-command -v "$go_bin" >/dev/null 2>&1 || { echo "$0: install the Go toolchain required by crates/tsnet/go/go.mod" >&2; exit 1; }
-
 build="$project/build"
 mkdir -p "$build"
 work=$(mktemp -d "${TMPDIR:-/tmp}/concord-core-build.XXXXXX")
@@ -48,13 +45,6 @@ workspace_version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([^"]*
 requested_base=${core_version%%+*}
 [ -n "$workspace_version" ] && [ "$workspace_version" = "$requested_base" ] || {
     echo "$0: core/version $core_version does not match upstream Cargo version $workspace_version" >&2
-    exit 1
-}
-
-required_go=$(sed -n 's/^toolchain //p' "$source/crates/tsnet/go/go.mod")
-actual_go=$(GOTOOLCHAIN=local "$go_bin" env GOVERSION)
-[ "$actual_go" = "$required_go" ] || {
-    echo "$0: Tailscale needs $required_go, but $go_bin is $actual_go" >&2
     exit 1
 }
 
@@ -110,7 +100,6 @@ export CARGO_TARGET_DIR="$work/target"
 export ZIG_GLOBAL_CACHE_DIR="$work/zig-global-cache"
 export ZIG_LOCAL_CACHE_DIR="$work/zig-local-cache"
 export BORING_BSSL_SYSROOT="$zig_lib/libc"
-export GO="$go_bin" CONCORD_TSNET_REQUIRED=1
 if [ -n "$jemalloc_page" ]; then
     export JEMALLOC_SYS_WITH_LG_PAGE="$jemalloc_page"
 else
@@ -122,7 +111,7 @@ cargo build --locked --release --target "$target" -p concord-desktop --features 
 binary="$CARGO_TARGET_DIR/$target/release/concord"
 [ -x "$binary" ] || { echo "$0: Concord binary not found at $binary" >&2; exit 1; }
 mkdir -p "$build"
-for name in concord concord.gz concord.version concord.source-revision concord-source.json concord-log concord.tsnet-manifest libconcord_tsnet.so; do
+for name in concord concord.gz concord.version concord.source-revision concord-source.json concord-log; do
     rm -f "$build/$name"
 done
 cp "$binary" "$build/concord"
@@ -130,9 +119,4 @@ gzip -n -9 -c "$binary" > "$build/concord.gz.tmp"
 mv -f "$build/concord.gz.tmp" "$build/concord.gz"
 printf '%s\n' "$core_version" > "$build/concord.version"
 printf '%s\n' "$revision" > "$build/concord.source-revision"
-libraries=$(find "$CARGO_TARGET_DIR/$target/release/build" -type f -path '*/out/libconcord_tsnet.so' -print)
-[ -n "$libraries" ] || { echo "$0: the pinned Tailscale library was not emitted" >&2; exit 1; }
-set -- $libraries
-[ "$#" = 1 ] || { echo "$0: expected one Tailscale library, found $#" >&2; exit 1; }
-cp "$1" "$build/libconcord_tsnet.so"
-printf 'Built Concord %s (%s), source %s, and pinned Tailscale library.\n' "$core_version" "$target" "$revision"
+printf 'Built Concord %s (%s), source %s.\n' "$core_version" "$target" "$revision"

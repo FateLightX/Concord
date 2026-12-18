@@ -6,10 +6,8 @@ import tarfile
 import gzip
 import hashlib
 import json
-import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -30,20 +28,10 @@ parser.add_argument("--cpu", choices=("aarch64", "x86_64"), default="aarch64", h
 parser.add_argument("--core", type=Path, default=project / "build/concord.gz", help="Gzip-compressed Concord executable")
 parser.add_argument("--core-version", help="Version string for the bundled Concord core")
 parser.add_argument("--refresh-assets", action="store_true", help="Download the latest Zashboard and GeoIP/GeoSite data before staging")
-parser.add_argument("--tsnet", type=Path, help="Tailscale shared library to publish separately")
-parser.add_argument("--tsnet-assets", type=Path, help="Directory for the standalone Tailscale download asset")
-parser.add_argument("--release-version", help="Package version for the Tailscale download manifest")
 args = parser.parse_args()
 if args.core_version is None:
     version_file = args.core.with_name("concord.version")
     args.core_version = version_file.read_text().strip() if version_file.is_file() else default_core_version
-if args.tsnet is not None:
-    if args.tsnet_assets is None or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-r[0-9]+)?", args.release_version or ""):
-        parser.error("--tsnet requires --tsnet-assets and a valid --release-version")
-    if args.tsnet_assets.resolve().is_relative_to(args.root.resolve()):
-        parser.error("--tsnet-assets must be outside the package staging directory")
-elif args.tsnet_assets is not None or args.release_version is not None:
-    parser.error("--tsnet-assets and --release-version require --tsnet")
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?", args.core_version):
     parser.error("--core-version must be an upstream version such as 0.1.0+3")
 if args.refresh_assets:
@@ -137,6 +125,7 @@ config = replace_once(
     "\toption 'fast_reload' '0'\n",
     "\toption 'fast_reload' '0'\n\toption 'force_restart' '0'\n",
 )
+config = replace_once(config, "\tlist 'cgroup' 'services/tailscale'\n", "")
 put("etc/config/concord", config, 0o600)
 
 init = renamed((upstream / "nikki.init").read_text())
@@ -2070,13 +2059,12 @@ put("etc/concord/scripts/firewall_include.sh", project / "files/firewall-include
 keep = renamed((upstream / "nikki.upgrade").read_text()).replace("/run/providers/", "/run/core/providers/")
 put(
     "lib/upgrade/keep.d/concord",
-    keep + "/etc/concord/run/core/rules/\n/etc/concord/run/core/proxies/\n/etc/concord/run/core/fake-ip.cache\n/etc/concord/run/core/fake-ip6.cache\n/etc/concord/run/selections.json\n/etc/concord/tsnet/enabled\n/etc/concord/cn-bypass/\n",
+    keep + "/etc/concord/run/core/rules/\n/etc/concord/run/core/proxies/\n/etc/concord/run/core/fake-ip.cache\n/etc/concord/run/core/fake-ip6.cache\n/etc/concord/run/selections.json\n/etc/concord/cn-bypass/\n",
 )
 put("etc/concord/scripts/core.sh", project / "files/core.sh", 0o755)
 put("etc/concord/scripts/health.sh", project / "files/health.sh", 0o755)
 put("etc/concord/scripts/update-dashboard.sh", project / "files/update-dashboard.sh", 0o755)
 put("etc/concord/scripts/upgrade.sh", project / "files/upgrade.sh", 0o755)
-put("etc/concord/scripts/tailscale.sh", project / "files/tailscale.sh", 0o755)
 put("etc/concord/scripts/cn-bypass.sh", project / "files/cn-bypass.sh", 0o755)
 core = args.core
 core_dir = "usr/libexec/concord"
@@ -2167,51 +2155,6 @@ put("usr/share/concord/geodata/manifest.json", json.dumps({
 }) + "\n")
 put("usr/share/concord/geodata/LICENSE-MetaCubeX-GPL-3.0", geodata_source / "LICENSE-MetaCubeX-GPL-3.0")
 put("usr/share/concord/geodata/THIRD_PARTY_NOTICES.md", geodata_source / "THIRD_PARTY_NOTICES.md")
-if args.tsnet is not None:
-    library = args.tsnet.read_bytes()
-    if b"concord_openwrt_musl" not in library:
-        raise SystemExit("Build the Tailscale download with CONCORD_TSNET_MUSL=1")
-    machine = {"aarch64": 183, "x86_64": 62}[args.cpu]
-    if (not library.startswith(b"\x7fELF\x02\x01")
-            or int.from_bytes(library[16:18], "little") != 3
-            or int.from_bytes(library[18:20], "little") != machine):
-        raise SystemExit(f"Tailscale library is not a shared ELF for {args.cpu}")
-    if (len(binary) < 64 or not binary.startswith(b"\x7fELF\x02\x01")
-            or int.from_bytes(binary[18:20], "little") != machine):
-        raise SystemExit("The Tailscale library requires a dynamic musl Concord executable")
-    phoff, = struct.unpack_from("<Q", binary, 32)
-    phsize, phnum = struct.unpack_from("<HH", binary, 54)
-    if phsize < 56 or phoff + phsize * phnum > len(binary):
-        raise SystemExit("The Tailscale library requires a dynamic musl Concord executable")
-    interpreters = []
-    for i in range(phnum):
-        kind, _, offset, _, _, size = struct.unpack_from("<IIQQQQ", binary, phoff + i * phsize)
-        if kind == 3:
-            interpreters.append(binary[offset:offset + size])
-    expected_interpreter = f"/lib/ld-musl-{args.cpu}.so.1\0".encode("ascii")
-    if interpreters != [expected_interpreter]:
-        raise SystemExit("The Tailscale library requires a dynamic musl Concord executable")
-    digest = hashlib.sha256(library).hexdigest()
-    if digest.encode("ascii") not in binary:
-        raise SystemExit("Compile Concord with CONCORD_TSNET_SHA256 set to this library's SHA-256")
-    if len(library) > 64 * 1024 * 1024:
-        raise SystemExit("Tailscale library exceeds the download limit")
-    asset = args.tsnet_assets / f"libconcord_tsnet-{args.cpu}-{digest}.so"
-    asset.parent.mkdir(parents=True, exist_ok=True)
-    if asset.exists():
-        if asset.read_bytes() != library:
-            raise SystemExit(f"Tailscale asset does not match its digest: {asset}")
-    else:
-        with tempfile.NamedTemporaryFile(dir=asset.parent, delete=False) as output:
-            pending_asset = Path(output.name)
-            try:
-                output.write(library)
-                output.close()
-                pending_asset.chmod(0o644)
-                os.replace(pending_asset, asset)
-            finally:
-                pending_asset.unlink(missing_ok=True)
-    put(f"{core_dir}/tsnet-manifest", f"v{args.release_version} {args.cpu} {digest} {len(library)}\n")
 if core_source_info is not None:
     put("usr/libexec/concord-log", core.with_name("concord-log"), 0o755)
 else:
@@ -2391,14 +2334,6 @@ function cn_bypass_command(command) {
         }
     } catch (error) {}
     return { ok: false };
-}
-
-function tailscale_command(action) {
-    const result = read_command('/etc/concord/scripts/tailscale.sh ' + action, 1024);
-    try {
-        if (result) return json(result);
-    } catch (error) {}
-    return { state: 'storage_failed' };
 }
 
 function profile_digest(input) {
@@ -2641,18 +2576,6 @@ const methods = {
             return cn_bypass_command('schedule ' + shell_quote(time));
         }
     },
-    tailscale_status: {
-        call: function() { return tailscale_command('status'); }
-    },
-    tailscale_action: {
-        args: { action: 'action' },
-        call: function(req) {
-            const action = req.args?.action;
-            if (index(['download', 'enable', 'disable'], action) < 0)
-                return { ok: false };
-            return tailscale_command(action);
-        }
-    },
     check_update: {
         call: function() {
             const process = popen('/etc/concord/scripts/upgrade.sh check');
@@ -2783,12 +2706,6 @@ const callCnBypassStatus = rpc.declare({
 const callCnBypassSchedule = rpc.declare({
     object: 'luci.concord', method: 'cn_bypass_schedule', params: ['time'], expect: { '': {} }
 });
-const callTailscaleStatus = rpc.declare({
-    object: 'luci.concord', method: 'tailscale_status', expect: { '': {} }
-});
-const callTailscaleAction = rpc.declare({
-    object: 'luci.concord', method: 'tailscale_action', params: ['action'], expect: { '': {} }
-});
 const callCheckUpdate = rpc.declare({
     object: 'luci.concord', method: 'check_update', expect: { '': {} }
 });
@@ -2833,15 +2750,6 @@ const callDeleteProfile = rpc.declare({
     },
     cnBypassSchedule: function(time) {
         return callCnBypassSchedule(time);
-    },
-    tailscaleStatus: function() {
-        return callTailscaleStatus();
-    },
-    tailscaleAction: function(action) {
-        return callTailscaleAction(action).then(function (result) {
-            if (!result.state) throw new Error(_('Tailscale operation failed. Try again.'));
-            return result;
-        });
     },
     checkUpdate: function() {
         return L.resolveDefault(callCheckUpdate(), { ok: false, error: _('Update check failed') });
@@ -2934,8 +2842,8 @@ const callDeleteProfile = rpc.declare({
             text = json.dumps(menu, indent=4) + "\n"
         elif source.name == "luci-app-nikki.json" and "acl.d" in dest:
             acl = json.loads(text)["luci-app-concord"]
-            acl["read"]["ubus"] = {"luci.concord": ["version", "status", "profile", "get_identifiers", "config_warnings", "check_update", "upgrade_status", "overview", "profile_stats", "yaml_defaults", "tailscale_status", "cn_bypass_status"]}
-            acl["write"]["ubus"] = {"luci.concord": ["action", "api", "debug", "update_subscription", "upgrade_app", "delete_profile", "editor_write", "tailscale_action", "cn_bypass_schedule"]}
+            acl["read"]["ubus"] = {"luci.concord": ["version", "status", "profile", "get_identifiers", "config_warnings", "check_update", "upgrade_status", "overview", "profile_stats", "yaml_defaults", "cn_bypass_status"]}
+            acl["write"]["ubus"] = {"luci.concord": ["action", "api", "debug", "update_subscription", "upgrade_app", "delete_profile", "editor_write", "cn_bypass_schedule"]}
             del acl["write"]["file"]["/etc/concord/run/config.yaml"]
             text = json.dumps({"luci-app-concord": acl}, indent=4) + "\n"
             dest = dest.replace("luci-app-concord.json", "luci-app-concord.json")
@@ -3127,30 +3035,12 @@ const callDeleteProfile = rpc.declare({
             )
         elif source.name == "proxy.js":
             text = replace_once(text, "'require tools.concord as concord';",
-                "'require tools.concord as concord';\n'require tools.concord-cn-bypass as cnBypass';\n"
-                "'require tools.concord-helpers as concordHelpers';")
+                "'require tools.concord as concord';\n'require tools.concord-cn-bypass as cnBypass';")
             bypass = "        s.tab('bypass', _('Bypass'));"
             text = replace_once(text, bypass, bypass + """
 
         o = s.taboption('bypass', form.DummyValue, '_cn_bypass_sources', _('Mainland IP Lists'));
         o.renderWidget = function () { return cnBypass.render(); };""")
-            text = replace_once(text, "        return m.render();", """        s.tab('tailscale', _('Tailscale'));
-
-        o = s.taboption('tailscale', form.DummyValue, '_tailscale', _('Tailscale'));
-        o.renderWidget = function () {
-            return E('div', { 'data-concord-tailscale': '', 'role': 'status' }, _('Loading…'));
-        };
-
-        return m.render().then(function (node) {
-            node.addEventListener('cbi-tab-active', function (ev) {
-                if (ev.detail?.tab !== 'tailscale') return;
-                const panel = ev.target.querySelector('[data-concord-tailscale]');
-                if (!panel || panel.hasAttribute('data-loaded')) return;
-                panel.setAttribute('data-loaded', '');
-                concordHelpers.loadTailscalePanel(panel);
-            }, true);
-            return node;
-        });""")
         elif source.name == "app.js":
             text = text.replace("_('Nikki')", "_('Concord')")
             fast_reload = "        o = s.taboption('general', form.Flag, 'fast_reload', _('Fast Reload'));"
@@ -3464,7 +3354,7 @@ const callDeleteProfile = rpc.declare({
         else:
             put(dest, minify_js(text) if dest.endswith(".js") else text)
 
-for name in ("concord-helpers.js", "concord-cn-bypass.js", "concord-tailscale.js"):
+for name in ("concord-helpers.js", "concord-cn-bypass.js"):
     source = project / "files/luci/htdocs/luci-static/resources/tools" / name
     put("www/luci-static/resources/tools/" + name, minify_js(source.read_text()))
 

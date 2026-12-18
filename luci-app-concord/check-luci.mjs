@@ -71,9 +71,6 @@ assert.ok(acl['luci-app-concord'].read.ubus['luci.concord'].includes('overview')
 assert.ok(acl['luci-app-concord'].read.ubus['luci.concord'].includes('profile_stats'));
 assert.ok(acl['luci-app-concord'].read.ubus['luci.concord'].includes('yaml_defaults'));
 assert.ok(acl['luci-app-concord'].write.ubus['luci.concord'].includes('upgrade_app'));
-assert.ok(acl['luci-app-concord'].read.ubus['luci.concord'].includes('tailscale_status'));
-assert.ok(acl['luci-app-concord'].write.ubus['luci.concord'].includes('tailscale_action'));
-assert.ok(!acl['luci-app-concord'].read.ubus['luci.concord'].includes('tailscale_action'));
 assert.ok(acl['luci-app-concord'].write.ubus['luci.concord'].includes('delete_profile'));
 assert.equal(acl['luci-app-concord'].write.ubus.rc, undefined);
 for (const section of ['app', 'profile', 'mixin', 'proxy', 'editor', 'log']) {
@@ -85,7 +82,7 @@ for (const section of ['app', 'profile', 'mixin', 'proxy', 'editor', 'log']) {
     assert.doesNotMatch(source, /concord_ui_mode|Switch to Modern UI|Switch to Classic UI/);
     new Function(source);
 }
-for (const toolFile of ['concord.js', 'concord-helpers.js', 'concord-cn-bypass.js', 'concord-tailscale.js']) {
+for (const toolFile of ['concord.js', 'concord-helpers.js', 'concord-cn-bypass.js']) {
     const toolSrc = await readFile(resources + '/tools/' + toolFile, 'utf8');
     assert.doesNotMatch(toolSrc, /[\x27\x22]nikki[\x27\x22]/);
     new Function(toolSrc);
@@ -390,56 +387,7 @@ assert.match(nativeProfileSrc, /addSubscription\.call\(this,\s*ev,\s*concordHelp
 assert.match(nativeProfileSrc, /form\.DummyValue,\s*'update'/);
 assert.match(nativeProfileSrc, /concordHelpers\.formatShortStamp\(uci\.get\('concord',\s*section_id,\s*'update'\),\s*true\)/);
 console.log('PASS native LuCI views expose Concord-compatible options and profile controls');
-const tsnetSrc = await readFile(resources + '/tools/concord-tailscale.js', 'utf8');
-let state = { supported: true, installed: false, enabled: false, state: 'idle' };
-const tsActions = [];
-const tsNodes = [];
-let scheduled;
-const tailscale = new Function('baseclass', 'concord', 'E', '_', 'setTimeout', 'clearTimeout', tsnetSrc)(
-    { extend: (x) => x },
-    {
-        tailscaleStatus: async () => state,
-        tailscaleAction: async (action) => {
-            tsActions.push(action);
-            if (action === 'download') return { ...state, state: 'downloading' };
-            state = { ...state, enabled: action === 'enable' };
-            return state;
-        }
-    },
-    (tag, attrs, children) => {
-        const node = { tag, attrs, children, isConnected: true };
-        tsNodes.push(node);
-        return node;
-    },
-    (message) => message,
-    (callback) => { scheduled = callback; },
-    () => { scheduled = null; }
-);
-const tsRow = tailscale.render();
-assert.match(tsRow.attrs.style, /display:flex.*flex-wrap:wrap/);
-assert.deepEqual(tsRow.children.map((n) => n.tag), ['button', 'label', 'span', 'span']);
-await Promise.resolve();
-const tsToggle = tsNodes.find((n) => n.attrs?.type === 'checkbox');
-const tsDownload = tsNodes.find((n) => n.tag === 'button');
-assert.equal(tsToggle.disabled, true);
-assert.equal(tsDownload.disabled, false);
-assert.match(tsDownload.attrs.class, /cbi-button/);
-await tsDownload.attrs.click();
-assert.equal(tsDownload.disabled, true);
-state = { ...state, installed: true };
-scheduled();
-await Promise.resolve();
-assert.equal(tsToggle.disabled, false);
-tsToggle.checked = true;
-await tsToggle.attrs.change();
-tsToggle.checked = false;
-await tsToggle.attrs.change();
-assert.deepEqual(tsActions, ['download', 'enable', 'disable']);
-console.log('PASS Concord LuCI downloads, polls, enables, and disables Tailscale');
-
 const proxySource = await readFile(resources + '/view/concord/proxy.js', 'utf8');
-assert.match(proxySource, /s\.tab\('misc'[^]*s\.tab\('tailscale',\s*_\('Tailscale'\)\)/);
-assert.match(proxySource, /s\.taboption\('tailscale',\s*form\.DummyValue,\s*'_tailscale'[^]*cbi-tab-active[^]*loadTailscalePanel\(panel\)/);
 assert.match(proxySource, /s\.taboption\('bypass',\s*form\.DummyValue,\s*'_cn_bypass_sources'/);
 assert.match(proxySource, /return cnBypass\.render\(\)/);
 assert.doesNotMatch(proxySource, /modern|classic|nk-/i);
@@ -494,14 +442,9 @@ console.log('PASS native Proxy Config schedules Mainland IP list updates');
 const helperSrc = await readFile(resources + '/tools/concord-helpers.js', 'utf8');
 assert.doesNotMatch(helperSrc, /modern|classic|concord_ui_mode|createShell/i);
 let randomByte = 0;
-const helper = new Function('baseclass', 'uci', 'L', '_', 'crypto', helperSrc)(
+const helper = new Function('baseclass', 'uci', 'crypto', helperSrc)(
     { extend: (value) => value },
     { get: () => null },
-    { require: async (name) => {
-        assert.equal(name, 'tools.concord-tailscale');
-        return { render: () => 'native Tailscale panel' };
-    } },
-    (value) => value,
     { getRandomValues: (bytes) => { bytes.fill(++randomByte); return bytes; } }
 );
 const firstSubscriptionId = helper.subscriptionSectionName();
@@ -522,11 +465,6 @@ try {
     if (previousTz == null) delete process.env.TZ;
     else process.env.TZ = previousTz;
 }
-const loadedPanels = [];
-await helper.loadTailscalePanel({ isConnected: true, replaceChildren: (node) => loadedPanels.push(node) });
-assert.deepEqual(loadedPanels, ['native Tailscale panel']);
-console.log('PASS shared native LuCI helpers format subscriptions and load Tailscale');
-
 // Native LuCI views retain the standard footer actions.
 for (const section of ['app', 'profile', 'mixin', 'proxy', 'editor', 'log']) {
     const source = await readFile(resources + '/view/concord/' + section + '.js', 'utf8');

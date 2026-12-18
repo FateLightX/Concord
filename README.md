@@ -21,7 +21,7 @@
 
 OpenWrt 安装包标识为 `luci-app-concord`。
 
-构建脚本、包文件、测试和上游补丁统一放在 [`luci-app-concord/`](luci-app-concord/) 目录中。常规流程从 Nikki-Concord Release 的 OpenWrt 安装包提取已编译核心，不在本机编译核心：进入该目录后运行 `python3 update-assets.py` 和 `python3 fetch-core.py aarch64-unknown-linux-musl`。x86_64 包使用 `python3 fetch-core.py x86_64-unknown-linux-musl --output-dir build/x86_64`。提取器会验证上游包 SHA-256、核心版本和 ELF 架构，并下载与核心清单匹配的 Tailscale 库。`build-core.sh` 仅保留为可选的源码开发流程。
+构建脚本、包文件、测试和上游补丁统一放在 [`luci-app-concord/`](luci-app-concord/) 目录中。常规流程从 Nikki-Concord Release 的 OpenWrt 安装包提取已编译核心，不在本机编译核心：进入该目录后运行 `python3 update-assets.py` 和 `python3 fetch-core.py aarch64-unknown-linux-musl`。x86_64 包使用 `python3 fetch-core.py x86_64-unknown-linux-musl --output-dir build/x86_64`。提取器会验证上游包 SHA-256、核心版本和 ELF 架构。`build-core.sh` 仅保留为可选的源码开发流程。
 
 核心更新通过 LuCI 检查新版应用包并一并升级核心。
 「检查应用及 Concord 核心更新」会通过现有升级器安装新版 `luci-app-concord` 包，包内附带匹配的 Concord 核心，所以核心随包更新。
@@ -64,7 +64,6 @@ OpenWrt 安装包标识为 `luci-app-concord`。
 
 完整协议与字段差异见 [Concord 上游兼容性说明](https://github.com/concord-net/concord/blob/3eb1c48768551095ed85057169bfd1ab760c0261/docs/compatibility.md)。
 
-- **Tailscale 网络（`mesh.tailscale`）**：在 LuCI「代理配置 → Tailscale」下载并启用组件。组件独立下载，安装包保持同一包型。服务运行时切换开关会重启。启用时会在 Concord 启动阶段加载已校验的库，并在 YAML 中通过 `mesh.tailscale`（设置 `enable: true`）加入 Tailnet（已按 Concord 上游切换为 `mesh.tailscale`，不再使用旧版 `proxies: type: tailscale`）。升级后如果组件校验值变化，需在同一设置里重新下载。以 musl C 编译器和 `CONCORD_TSNET_MUSL=1 crates/tsnet/go/build.sh` 构建组件（需匹配 `crates/tsnet/go/go.mod` 指定的 Go 版本），使用加上 `--features jemalloc` 的动态 musl 核心（交叉编译 `aarch64` 须同时设置 `JEMALLOC_SYS_WITH_LG_PAGE=12` 以匹配 OpenWrt 4 KiB 页）并以 `CONCORD_TSNET_SHA256` 固定组件校验值，使用 `luci-app-concord/build-root.py --tsnet <library> --tsnet-assets <directory> --release-version <version>` 生成下载文件和包内清单。把下载文件与普通安装包放在同一 GitHub Release。
 - **绕过大陆 IP**：LuCI「代理配置 → 绕过」显示 CNIP 和 CNIPv6 来源，可按路由器本地时间设定每日更新。两份规则来自同一清单，分别按地址族载入。
 - **本机代理与自定义防火墙**。Concord 保留 `ct mark` 的 `0x40000000` 位，用于本机 TCP TPROXY 下 Concord 出站连接的旁路，以及本机 TCP TPROXY 或 TUN 下订阅直连重试的旁路。订阅直连下载进程使用组 ID `9913`。共存的防火墙规则应保留该连接标记位，在连接标记和数据包标记之间仅复制自己使用的位。其他服务应使用自己的组 ID。
 - **面板与自动分级重载**：对外监听控制器须配置 API 密钥。更新 Zashboard 时会校验 Concord 适配，不兼容的更新会保留现有面板。重载默认按变更范围自动选择热重载（节点/订阅/策略组/分流规则）、原子更新 nftables（防火墙规则）、重建路由（策略路由）或带过渡守护表的完整重启（TUN/控制器/procd 关键变更）；此前关闭旧版 `fast_reload` 的用户在升级后也会默认进入自动模式，如需每次重载都强制完整重启，可在界面开启「始终完整重启」（`option force_restart '1'`）。

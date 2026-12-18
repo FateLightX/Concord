@@ -517,60 +517,6 @@ msgstr "无法下载所选文件。"
 msgid "Could not delete the selected file."
 msgstr "无法删除所选文件。"
 
-msgid "Download Tailscale"
-msgstr "下载 Tailscale"
-
-msgid "Enable Tailscale"
-msgstr "启用 Tailscale"
-
-msgid "Changing this setting restarts the service if it is running."
-msgstr "服务运行时，切换此开关会重启服务。"
-
-msgid "Downloading Tailscale…"
-msgstr "正在下载 Tailscale…"
-
-msgid "Applying Tailscale setting…"
-msgstr "正在应用 Tailscale 设置…"
-
-msgid "Tailscale operation was interrupted. Try again."
-msgstr "Tailscale 操作中断，请重试。"
-
-msgid "Tailscale download failed. Try again."
-msgstr "Tailscale 下载失败，请重试。"
-
-msgid "Tailscale download failed verification."
-msgstr "Tailscale 下载文件校验失败。"
-
-msgid "Service restart failed. Check the service status and try again."
-msgstr "服务重启失败。请检查服务状态后重试。"
-
-msgid "Could not save the Tailscale component or setting."
-msgstr "无法保存 Tailscale 组件或设置。"
-
-msgid "Wait for the package upgrade to finish before changing Tailscale."
-msgstr "请等安装包升级完成后再更改 Tailscale。"
-
-msgid "Download the Tailscale component for this version first."
-msgstr "请先下载与当前版本匹配的 Tailscale 组件。"
-
-msgid "This installation does not support the Tailscale download."
-msgstr "当前安装版本不支持下载 Tailscale。"
-
-msgid "Tailscale downloaded and enabled."
-msgstr "Tailscale 已下载并启用。"
-
-msgid "Tailscale downloaded."
-msgstr "Tailscale 已下载。"
-
-msgid "Could not read Tailscale status."
-msgstr "无法读取 Tailscale 状态。"
-
-msgid "Tailscale operation failed. Try again."
-msgstr "Tailscale 操作失败，请重试。"
-
-msgid "Not enough storage to download Tailscale."
-msgstr "存储空间不足，无法下载 Tailscale。"
-
 msgid "CNIP (IPv4) source"
 msgstr "CNIP（IPv4）来源"
 
