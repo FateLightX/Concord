@@ -694,8 +694,8 @@ msgstr "覆盖 DNS 服务器"
 msgid "Overwrite Fallback Filter"
 msgstr "覆盖备用 DNS 过滤器"
 
-msgid "Only node and routing settings are accepted in uploaded profiles and subscriptions."
-msgstr "上传的配置文件和订阅仅接受节点与分流设置。"
+msgid "Full profiles are accepted. LuCI-managed service fields are overridden by Mixin Config."
+msgstr "接受完整配置；端口、监听、认证和控制器等服务级字段由 LuCI 与 Mixin 配置覆盖。"
 
 msgid "Leave disabled to keep the selected profile’s fallback filter."
 msgstr "关闭时保留所选配置中的备用 DNS 过滤器。"

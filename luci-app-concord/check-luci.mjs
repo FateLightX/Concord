@@ -384,12 +384,11 @@ for (const option of ['dns_fallback_filter', 'dns_fallback_filter_geoip', 'dns_f
     'dns_fallback_filter_geosite', 'dns_fallback_filter_ipcidr', 'dns_fallback_filter_domain'])
     assert.match(nativeMixinSrc, new RegExp(option));
 const serviceInit = await readFile(root + '/etc/init.d/concord', 'utf8');
-assert.match(serviceInit, /keys\s*\|\s*all_c/);
-for (const key of ['mode', 'proxies', 'proxy-providers', 'proxy-groups', 'rule-providers', 'rules', 'sub-rules'])
-    assert.match(serviceInit, new RegExp(`\\. == "${key}"`));
-for (const key of ['dns', 'tun', 'listeners', 'external-controller', 'memory-watchdog'])
-    assert.doesNotMatch(serviceInit, new RegExp(`\\. == "${key}"`));
-assert.match(serviceInit, /Profile may only contain node and routing settings/);
+assert.match(serviceInit, /Profile must be a YAML mapping/);
+assert.doesNotMatch(serviceInit, /Profile may only contain node and routing settings/);
+for (const key of ['port', 'skip-auth-prefixes', 'external-controller', 'listeners', 'routing-mark', 'mesh'])
+    assert.match(serviceInit, new RegExp(`\\.\"?${key}`));
+assert.match(serviceInit, /core_only" = 0/);
 assert.match(serviceInit, /del\(\.dns\."fallback-filter"\)/);
 const runtimeMixin = await readFile(root + '/etc/concord/ucode/mixin.uc', 'utf8');
 assert.match(runtimeMixin, /config\['dns'\]\['fallback-filter'\]/);
@@ -401,7 +400,7 @@ for (const ignored of ['test_profile', 'environment_variable', 'env_go_max_procs
     assert.doesNotMatch(nativeAppSrc, new RegExp(ignored));
 assert.doesNotMatch(nativeAppSrc, /Modern UI|Classic UI|concord_ui_mode/);
 const nativeProfileSrc = await readFile(resources + '/view/concord/profile.js', 'utf8');
-assert.match(nativeProfileSrc, /Only node and routing settings are accepted in uploaded profiles and subscriptions/);
+assert.match(nativeProfileSrc, /Full profiles are accepted\. LuCI-managed service fields are overridden by Mixin Config/);
 assert.match(nativeProfileSrc, /addSubscription\.call\(this,\s*ev,\s*concordHelpers\.subscriptionSectionName\(\)\)/);
 assert.match(nativeProfileSrc, /form\.DummyValue,\s*'update'/);
 assert.match(nativeProfileSrc, /concordHelpers\.formatShortStamp\(uci\.get\('concord',\s*section_id,\s*'update'\),\s*true\)/);

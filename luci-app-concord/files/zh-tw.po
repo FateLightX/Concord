@@ -694,8 +694,8 @@ msgstr "覆寫 DNS 伺服器"
 msgid "Overwrite Fallback Filter"
 msgstr "覆寫備用 DNS 過濾器"
 
-msgid "Only node and routing settings are accepted in uploaded profiles and subscriptions."
-msgstr "上傳的設定檔和訂閱僅接受節點與分流設定。"
+msgid "Full profiles are accepted. LuCI-managed service fields are overridden by Mixin Config."
+msgstr "接受完整設定；連接埠、監聽、認證和控制器等服務級欄位由 LuCI 與 Mixin 設定覆寫。"
 
 msgid "Leave disabled to keep the selected profile’s fallback filter."
 msgstr "關閉時保留所選設定中的備用 DNS 過濾器。"

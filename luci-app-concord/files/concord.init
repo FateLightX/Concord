@@ -1133,21 +1133,29 @@ prepare_service_profile() (
 		log "App" "Exit."
 		return 1
 	fi
-	# Profiles provide routing data. Service-wide settings stay in LuCI or its mixin file.
-	if ! yq -M -p yaml -o yaml -e '
-		tag == "!!map" and
-		(keys | all_c(
-			. == "mode" or . == "proxies" or . == "proxy-providers" or
-			. == "proxy-groups" or . == "rule-providers" or
-			. == "rules" or . == "sub-rules"
-		))
-	' "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
-		reject_profile "Profile may only contain node and routing settings."
+	# A profile may be a complete Clash configuration. In managed mode, LuCI
+	# removes fields that control service listeners, the controller and
+	# device-level networking before adding its Mixin layer.
+	if ! yq -M -p yaml -o yaml -e 'tag == "!!map"' "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
+		reject_profile "Profile must be a YAML mapping."
 		return 1
 	fi
 	# mixin
 	if [ "$core_only" = 0 ]; then
 		log "Mixin" "Mixin config."
+		yq -M -i '
+			del(
+				.port, ."socks-port", ."mixed-port", ."redir-port", ."tproxy-port",
+				."allow-lan", ."bind-address", ."lan-allowed-ips", ."lan-disallowed-ips",
+				."skip-auth-prefixes",
+				."external-controller", ."external-controller-tls", ."external-controller-cors",
+				."external-controller-pipe", ."external-controller-unix",
+				."external-controller-routing-mark", ."external-doh-server",
+				."external-ui", ."external-ui-name", ."external-ui-url", .secret, .tls,
+				.listeners, .tunnels, ."ss-config", ."vmess-config", ."tuic-server",
+				."routing-mark", .mesh
+			)
+		' "$RUN_PROFILE_PATH" || return 1
 		if [ "$overwrite_authentication" = 1 ]; then
 			yq -M -i 'del(.authentication)' "$RUN_PROFILE_PATH" || return 1
 		fi

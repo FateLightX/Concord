@@ -35,7 +35,7 @@ python3 update-assets.py
 ./build-core.sh x86_64-unknown-linux-musl
 root=$(mktemp -d)
 python3 build-root.py "$root" --cpu x86_64 --core build/x86_64/concord.gz
-python3 pack.py "$root" luci-app-concord-0.1.0-r58_x86_64.ipk
+python3 pack.py "$root" luci-app-concord-0.1.0-r59_x86_64.ipk
 node check-luci.mjs "$root"
 ```
 
@@ -84,7 +84,7 @@ node check-luci.mjs "$root"
 
 ### 上传配置与 LuCI 设置
 
-LuCI 的上传 profile 和订阅只接受节点与分流相关的顶层字段。允许的字段包括 `mode`、`proxies`、`proxy-providers`、`proxy-groups`、`rule-providers`、`rules` 和 `sub-rules`。上传文件会在应用前校验，包含 `dns`、`tun`、端口、监听器或控制器等服务级字段时会被拒绝。
+LuCI 的上传 profile 和订阅允许完整的 Clash 配置。普通 LuCI 模式会在合并前移除端口、监听器、外部控制器、TLS、路由标记和设备级 mesh 等会干扰服务编排的字段，再由 LuCI 和 Mixin Config 接管。认证、`dns`、`tun`、`sniffer` 等其他设置仍参与合并，并可通过对应的 Overwrite 选项覆盖。启用 Core Only 时会跳过 LuCI 与 Mixin，所选配置原样交给 Concord。
 
 服务级参数由 LuCI 的 Mixin Config 管理。DNS Config 中的 **Overwrite Fallback Filter** 默认关闭。启用后可以显式配置 GeoIP、国家代码、GeoSite、IP CIDR 和域名过滤，并覆盖上传 profile 中的 `dns.fallback-filter`。这样使用 fallback DNS 时可以明确设置 Concord 与 Mihomo 之间的默认差异。
 

@@ -22,7 +22,7 @@ return view.extend({
         o.browser = true;
         o.enable_download = true;
         o.root_directory = concord.profilesDir;
-        o.description = _('Only node and routing settings are accepted in uploaded profiles and subscriptions.');
+        o.description = _('Full profiles are accepted. LuCI-managed service fields are overridden by Mixin Config.');
         o.write = function (section_id, formvalue) {
             return true;
         };

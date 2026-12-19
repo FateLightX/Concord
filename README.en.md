@@ -35,7 +35,7 @@ python3 update-assets.py
 ./build-core.sh x86_64-unknown-linux-musl
 root=$(mktemp -d)
 python3 build-root.py "$root" --cpu x86_64 --core build/x86_64/concord.gz
-python3 pack.py "$root" luci-app-concord-0.1.0-r58_x86_64.ipk
+python3 pack.py "$root" luci-app-concord-0.1.0-r59_x86_64.ipk
 node check-luci.mjs "$root"
 ```
 
@@ -84,7 +84,7 @@ Full protocol and field list are described in [Concord compatibility](https://gi
 
 ### Uploaded profiles and LuCI settings
 
-LuCI uploads and subscriptions accept only top-level fields for nodes and routing. The allowed fields are `mode`, `proxies`, `proxy-providers`, `proxy-groups`, `rule-providers`, `rules`, and `sub-rules`. Each file is checked before it is applied. A file containing service-level fields such as `dns`, `tun`, ports, listeners, or controllers is rejected.
+LuCI uploads and subscriptions accept complete Clash profiles. Normal LuCI mode removes ports, listeners, external controllers, TLS, routing marks, and device-level mesh settings before merging, so LuCI and Mixin Config keep control of service orchestration. Other settings such as authentication, `dns`, `tun`, and `sniffer` remain available for merging and can be replaced with their Overwrite options. Core Only skips LuCI and Mixin and passes the selected profile to Concord unchanged.
 
 Service-level parameters are managed by LuCI's Mixin Config. **Overwrite Fallback Filter** is disabled by default under DNS Config. When enabled, it exposes GeoIP, country code, GeoSite, IP CIDR, and domain filters, and replaces `dns.fallback-filter` from the uploaded profile. This makes the Concord and Mihomo fallback DNS defaults explicit.
 
