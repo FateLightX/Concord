@@ -1,0 +1,103 @@
+{
+    "luci-app-concord": {
+        "description": "Grant access to concord procedures",
+        "read": {
+            "uci": [
+                "concord"
+            ],
+            "ubus": {
+                "luci.concord": [
+                    "version",
+                    "status",
+                    "profile",
+                    "get_identifiers",
+                    "config_warnings",
+                    "check_update",
+                    "upgrade_status",
+                    "overview",
+                    "profile_stats",
+                    "yaml_defaults",
+                    "cn_bypass_status"
+                ]
+            },
+            "file": {
+                "/etc/concord/profiles/*.yaml": [
+                    "read"
+                ],
+                "/etc/concord/profiles/*.yml": [
+                    "read"
+                ],
+                "/etc/concord/subscriptions/*.yaml": [
+                    "read"
+                ],
+                "/etc/concord/subscriptions/*.yml": [
+                    "read"
+                ],
+                "/etc/concord/mixin.yaml": [
+                    "read"
+                ],
+                "/etc/concord/run/config.yaml": [
+                    "read"
+                ],
+                "/etc/concord/run/core/providers/rule/*": [
+                    "read"
+                ],
+                "/etc/concord/run/core/providers/proxy/*": [
+                    "read"
+                ],
+                "/var/log/concord/*.log": [
+                    "read"
+                ],
+                "/tmp/log/concord/*.log": [
+                    "read"
+                ]
+            }
+        },
+        "write": {
+            "uci": [
+                "concord"
+            ],
+            "file": {
+                "/etc/concord/profiles/*.yaml": [
+                    "write"
+                ],
+                "/etc/concord/profiles/*.yml": [
+                    "write"
+                ],
+                "/etc/concord/subscriptions/*.yaml": [
+                    "write"
+                ],
+                "/etc/concord/subscriptions/*.yml": [
+                    "write"
+                ],
+                "/etc/concord/mixin.yaml": [
+                    "write"
+                ],
+                "/etc/concord/run/core/providers/rule/*": [
+                    "write"
+                ],
+                "/etc/concord/run/core/providers/proxy/*": [
+                    "write"
+                ],
+                "/var/log/concord/*.log": [
+                    "write"
+                ],
+                "/tmp/log/concord/*.log": [
+                    "write"
+                ]
+            },
+            "ubus": {
+                "luci.concord": [
+                    "action",
+                    "api",
+                    "debug",
+                    "update_subscription",
+                    "upgrade_app",
+                    "delete_profile",
+                    "editor_write",
+                    "cn_bypass_schedule"
+                ]
+            }
+        }
+    }
+}

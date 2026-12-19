@@ -1264,7 +1264,7 @@ index 0000000..373a137
 +            ));
 +        }
 +        let bundled_dashboard = self.config.dashboard_root.clone();
-+        let patches = bundled_dashboard.with_file_name("dashboard-patches.json");
++        let patches = bundled_dashboard.with_file_name("dashboard-patches-v2.json");
 +        let zashboard = is_zashboard_release(&source);
 +        tasks
 +            .spawn_blocking(move || {
@@ -1500,7 +1500,7 @@ index 0000000..373a137
 +    let index = index.ok_or_else(|| io::Error::other("dashboard archive has no index.html"))?;
 +    let dashboard_path = release.path().join(&index);
 +    let is_zashboard = zashboard
-+        || fs::read_to_string(dashboard_path.join("index.html")).is_ok_and(|html| {
++        || std::fs::read_to_string(dashboard_path.join("index.html")).is_ok_and(|html| {
 +            html.to_ascii_lowercase()
 +                .contains("<title>zashboard</title>")
 +        });

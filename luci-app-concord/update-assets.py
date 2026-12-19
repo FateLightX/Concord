@@ -192,7 +192,7 @@ def update_zashboard(work):
     tag = release.get("tag_name", "")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise RuntimeError(f"Unexpected latest Zashboard tag: {tag!r}")
-    asset = release_asset(release, "dist-no-fonts.zip")
+    asset = release_asset(release, "dist.zip")
     asset_path = work / "zashboard-latest.zip"
     size, digest = download(asset["browser_download_url"], asset_path)
     expected = asset.get("digest", "")

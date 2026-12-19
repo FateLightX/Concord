@@ -30,6 +30,16 @@ for (let id in anonymous) {
         die('Concord: could not fix the subscription section ID.\n');
 }
 
+const previousDashboard = config.get('concord', 'mixin', 'ui_url');
+const migrateDashboard = index([
+    'https://github.com/Starfie1d1272/zashboard/releases/latest/download/dist-no-fonts.zip',
+    'https://github.com/Zephyruso/zashboard/releases/latest/download/dist-cdn-fonts.zip',
+    'https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip',
+], previousDashboard) >= 0;
+if (migrateDashboard && !config.set('concord', 'mixin', 'ui_url',
+    'https://github.com/Starfie1d1272/zashboard/releases/latest/download/dist.zip'))
+    die('Concord: could not migrate the Zashboard URL: ' + error() + '\n');
+
 const initialize = config.get('concord', 'config', 'init') == '1';
 if (initialize) {
     const random = open('/dev/urandom', 'r');
@@ -43,6 +53,6 @@ if (initialize) {
         !config.delete('concord', 'config', 'init'))
         die('Concord: could not initialize credentials: ' + error() + '\n');
 }
-if ((initialize || length(anonymous)) && !config.commit('concord'))
+if ((initialize || migrateDashboard || length(anonymous)) && !config.commit('concord'))
     die('Concord: could not commit initialization: ' + error() + '\n');
 UCODE

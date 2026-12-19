@@ -27,6 +27,7 @@ rustup target list --installed | grep -qx "$target" || {
 }
 
 build="$project/build"
+[ "$cpu" != x86_64 ] || build="$build/x86_64"
 mkdir -p "$build"
 work=$(mktemp -d "${TMPDIR:-/tmp}/concord-core-build.XXXXXX")
 cleanup() { rm -rf "$work"; }
@@ -79,20 +80,35 @@ while index < len(incoming):
         value = "--target=" + target
     args.append(value)
     index += 1
-os.execv(zig, [zig, mode, "-target", target, *args])
+remap = [f"-ffile-prefix-map={path}=/build" for path in
+         (os.path.normpath(os.environ["CONCORD_BUILD_ROOT"]), os.path.realpath(os.environ["CONCORD_BUILD_ROOT"]),
+          os.path.expanduser("~"))]
+os.execv(zig, [zig, mode, "-target", target, *remap, *args])
 PY
 chmod 700 "$wrapper_dir/zig-cc-wrapper.py"
 printf '#!/bin/sh\nexec "%s" "%s" "%s" cc "%s" "$@"\n' "$(command -v python3)" "$wrapper_dir/zig-cc-wrapper.py" "$(command -v zig)" "$zig_target" > "$cc"
 printf '#!/bin/sh\nexec "%s" "%s" "%s" c++ "%s" "$@"\n' "$(command -v python3)" "$wrapper_dir/zig-cc-wrapper.py" "$(command -v zig)" "$zig_target" > "$cxx"
 chmod 700 "$cc" "$cxx"
+# CMake and configure also locate these tools by their unprefixed names.
+# Apple's archive tools discard ELF objects when building static libraries.
+for tool in ar ranlib; do
+    printf '#!/bin/sh\nexec "%s" %s "$@"\n' "$zig_binary" "$tool" > "$wrapper_dir/$tool"
+    chmod 700 "$wrapper_dir/$tool"
+done
+export PATH="$wrapper_dir:$PATH"
+
 upper_target=$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')
 cc_target="CC_$(printf '%s' "$target" | tr '-' '_')"
 cxx_target="CXX_$(printf '%s' "$target" | tr '-' '_')"
 linker_target="CARGO_TARGET_${upper_target}_LINKER"
 rustflags_target="CARGO_TARGET_${upper_target}_RUSTFLAGS"
 bindgen_target="BINDGEN_EXTRA_CLANG_ARGS_$(printf '%s' "$target" | tr '-' '_')"
+ar_target="AR_$(printf '%s' "$target" | tr '-' '_')"
+ranlib_target="RANLIB_$(printf '%s' "$target" | tr '-' '_')"
+export "$ar_target=$wrapper_dir/ar" "$ranlib_target=$wrapper_dir/ranlib"
 export "$cc_target=$cc" "$cxx_target=$cxx" "$linker_target=$cc"
-export "$rustflags_target=-C target-feature=-crt-static"
+export CONCORD_BUILD_ROOT="$work"
+export "$rustflags_target=-C target-feature=-crt-static --remap-path-prefix=$work=/build --remap-path-prefix=$(cd "$work" && pwd -P)=/build --remap-path-prefix=$HOME=/build"
 bindgen_args="-isystem $zig_lib/include -isystem $zig_lib/libc/include/$zig_target -isystem $zig_lib/libc/include/generic-musl -isystem $zig_lib/libc/include/$cpu-linux-any -isystem $zig_lib/libc/include/any-linux-any"
 export BINDGEN_EXTRA_CLANG_ARGS="$bindgen_args"
 export "$bindgen_target=$bindgen_args"

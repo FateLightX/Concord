@@ -47,6 +47,8 @@ with core_stream as executable, (root / "usr/libexec/concord-log").open("rb") as
         if os.fsencode(Path.home()) + b"/" in binary or host_paths.search(binary):
             raise SystemExit(f"{name} contains host paths. Rebuild with source path remapping before packaging.")
         if name == "Concord":
+            if b"dashboard-patches-v2.json" not in binary:
+                raise SystemExit("Core lacks the multi-file Zashboard updater. Run build-core.sh for this architecture.")
             core_binary_sha = hashlib.sha256(header + binary).hexdigest()
 
 core_version = (core_dir / "core-version").read_text().strip()

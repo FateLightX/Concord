@@ -1,0 +1,585 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+import { access, basename, chmod, chown, dirname, lsdir, lstat, mkdir, open, popen, readfile, realpath, rename, stat, unlink, writefile } from 'fs';
+import { get_users, get_groups, get_cgroups, load_profile } from '/etc/concord/ucode/include.uc';
+
+const UI_CACHE_PATH = '/tmp/concord_ui_cache.json';
+
+function load_ui_cache() {
+    try {
+        const raw = readfile(UI_CACHE_PATH, 512 * 1024);
+        if (raw) {
+            const parsed = json(raw);
+            if (type(parsed) == 'object') return parsed;
+        }
+    } catch (e) {}
+    return {};
+}
+
+function save_ui_cache(cache) {
+    try {
+        writefile(UI_CACHE_PATH, sprintf('%J', cache));
+    } catch (e) {}
+}
+
+function shell_quote(value) {
+    const quote = "'";
+    const double_quote = '"';
+    return quote + replace(value, /'/g, quote + double_quote + quote + double_quote + quote) + quote;
+}
+
+function read_command(command, limit) {
+    const pipe = popen(command + ' 2>/dev/null');
+    if (!pipe) return null;
+    const output = pipe.read(limit + 1);
+    return pipe.close() == 0 && output && length(output) <= limit ? output : null;
+}
+
+function cn_bypass_command(command) {
+    const result = read_command('/etc/concord/scripts/cn-bypass.sh ' + command, 1024);
+    try {
+        if (result) {
+            const info = json(result);
+            info.ok = true;
+            return info;
+        }
+    } catch (error) {}
+    return { ok: false };
+}
+
+function profile_digest(input) {
+    const hash = read_command('sha256sum < ' + input, 96);
+    return hash ? match(hash, /^([0-9a-f]{64}) /)?.[1] : null;
+}
+
+function scan_yaml_meta(path, cache) {
+    const st = stat(path);
+    if (!st || st.type != 'file') return null;
+    const input = shell_quote(path);
+    const digest = profile_digest(input);
+    if (!digest) return null;
+    const hit = cache[path];
+    if (hit && hit.v == 6 && hit.digest == digest && hit.mtime == st.mtime)
+        return hit;
+    const top_map = {
+        'log-level': 'log_level', 'mode': 'mode', 'find-process-mode': 'match_process',
+        'interface-name': 'outbound_interface', 'ipv6': 'ipv6', 'unified-delay': 'unify_delay',
+        'tcp-concurrent': 'tcp_concurrent', 'disable-keep-alive': 'disable_tcp_keep_alive',
+        'keep-alive-idle': 'tcp_keep_alive_idle', 'keep-alive-interval': 'tcp_keep_alive_interval',
+        'external-ui': 'ui_path', 'external-ui-name': 'ui_name', 'external-ui-url': 'ui_url',
+        'external-controller': 'api_listen', 'external-controller-tls': 'api_tls_listen',
+        'secret': 'api_secret', 'allow-lan': 'allow_lan', 'port': 'http_port',
+        'socks-port': 'socks_port', 'mixed-port': 'mixed_port', 'redir-port': 'redir_port',
+        'tproxy-port': 'tproxy_port', 'geo-auto-update': 'geox_auto_update',
+        'geo-update-interval': 'geox_update_interval'
+    };
+    const sub_map = {
+        'profile': { 'store-selected': 'selection_cache', 'store-fake-ip': 'fake_ip_cache' },
+        'tun': {
+            'enable': 'tun_enabled', 'device': 'tun_device', 'mtu': 'tun_mtu',
+            'gso': 'tun_gso', 'congestion-controller': 'tun_congestion_controller'
+        },
+        'dns': {
+            'enable': 'dns_enabled', 'cache-algorithm': 'dns_cache_algorithm', 'listen': 'dns_listen',
+            'ipv6': 'dns_ipv6', 'enhanced-mode': 'dns_mode', 'fake-ip-range': 'fake_ip_range',
+            'fake-ip-range6': 'fake_ip6_range', 'fake-ip-ttl': 'fake_ip_ttl',
+            'fake-ip-filter-mode': 'fake_ip_filter_mode', 'respect-rules': 'dns_respect_rules',
+            'prefer-h3': 'dns_doh_prefer_http3', 'use-system-hosts': 'dns_system_hosts',
+            'use-hosts': 'dns_hosts', 'direct-nameserver-follow-policy': 'dns_direct_nameserver_follow_policy'
+        },
+        'sniffer': {
+            'enable': 'sniffer', 'force-dns-mapping': 'sniffer_sniff_dns_mapping',
+            'parse-pure-ip': 'sniffer_sniff_pure_ip'
+        },
+        'geox-url': {
+            'geosite': 'geosite_url', 'mmdb': 'geoip_mmdb_url', 'asn': 'geoip_asn_url'
+        },
+        'tls': {
+            'certificate': 'api_tls_cert', 'private-key': 'api_tls_key'
+        }
+    };
+    const bool_keys = {
+        ipv6: 1, unify_delay: 1, tcp_concurrent: 1, disable_tcp_keep_alive: 1,
+        selection_cache: 1, allow_lan: 1, tun_enabled: 1, tun_gso: 1,
+        dns_enabled: 1, dns_ipv6: 1, fake_ip_cache: 1, dns_respect_rules: 1,
+        dns_doh_prefer_http3: 1, dns_system_hosts: 1, dns_hosts: 1,
+        dns_direct_nameserver_follow_policy: 1, sniffer: 1,
+        sniffer_sniff_dns_mapping: 1, sniffer_sniff_pure_ip: 1, geox_auto_update: 1
+    };
+    const resolve_alias = '((select(kind == "alias") | explode(.)) // .)';
+    const fields = ['"top": (pick(' + sprintf('%J', keys(top_map)) + ') | explode(.))'];
+    for (let section in keys(sub_map)) {
+        const name = sprintf('%J', section);
+        push(fields, name + ': ((.[' + name + '] // {}) | ' + resolve_alias + ' | pick(' +
+            sprintf('%J', keys(sub_map[section])) + ') | explode(.))');
+    }
+    // Project the summary in yq so the RPC never decodes the full subscription as JSON.
+    const expression = 'select(tag == "!!map") | {' +
+        '"nodes": ((.proxies | ' + resolve_alias + ' | select(tag == "!!seq") | length) // 0), ' +
+        '"rulesets": ((.["rule-providers"] | ' + resolve_alias + ' | select(tag == "!!map") | length) // 0), ' +
+        '"groups": [.["proxy-groups"] | ' + resolve_alias + ' | select(tag == "!!seq") | .[] | ' +
+            resolve_alias + ' | select(tag == "!!map" and ((.type | downcase) == "smart")) | .uselightgbm], ' +
+        '"fields": {' + join(', ', fields) + '}}';
+    const output = read_command('yq -M -N -p=yaml -o=json -I=0 ' + shell_quote(expression) + ' ' + input, 64 * 1024);
+    if (!output || profile_digest(input) != digest) return null;
+    let summary;
+    try {
+        summary = json(output);
+    } catch (e) {
+        return null;
+    }
+    if (type(summary?.fields) != 'object') return null;
+
+    const scalars = {};
+    for (let section in keys(summary.fields)) {
+        const map = section == 'top' ? top_map : sub_map[section];
+        const values = summary.fields[section];
+        for (let name in keys(values)) {
+            const value = values[name];
+            if (value == null || value === '' || type(value) == 'object' || type(value) == 'array')
+                continue;
+            const key = map[name];
+            const text = sprintf('%s', value);
+            scalars[key] = bool_keys[key] ? (text == 'true' || text == '1' ? '1' : '0') : text;
+        }
+    }
+    let smart = length(summary.groups) ? 'smart' : '';
+    for (let lightgbm in summary.groups)
+        if (lc(sprintf('%s', lightgbm)) == 'true') smart = 'smart-lgbm';
+    const entry = { v: 6, digest, mtime: st.mtime, size: st.size,
+        nodes: summary.nodes, rulesets: summary.rulesets, smart, scalars };
+    cache[path] = entry;
+    return entry;
+}
+
+const methods = {
+    profile_stats: {
+        call: function() {
+            const cache = load_ui_cache();
+            let dirty = false;
+            const files = {};
+            const dirs = [
+                ['/etc/concord/profiles', 'file:'],
+                ['/etc/concord/subscriptions', 'subscription:']
+            ];
+            for (let d in dirs) {
+                const list = lsdir(d[0]) || [];
+                for (let name in list) {
+                    if (!match(name, /\.(ya?ml)$/i)) continue;
+                    const path = d[0] + '/' + name;
+                    const prev = cache[path];
+                    const meta = scan_yaml_meta(path, cache);
+                    if (meta) {
+                        if (prev != meta) dirty = true;
+                        const key = d[1] == 'subscription:' ? ('subscription:' + replace(name, /\.(ya?ml)$/i, '')) : ('file:' + name);
+                        files[key] = { nodes: meta.nodes, rulesets: meta.rulesets, smart: meta.smart, size: meta.size, mtime: meta.mtime };
+                    }
+                }
+            }
+            let active_smart = '';
+            const run_path = '/etc/concord/run/config.yaml';
+            const prev_run = cache[run_path];
+            const run_meta = scan_yaml_meta(run_path, cache);
+            if (run_meta) {
+                if (prev_run != run_meta) dirty = true;
+                active_smart = run_meta.smart || '';
+            }
+            if (dirty) save_ui_cache(cache);
+            return { files: files, active_smart: active_smart };
+        }
+    },
+    yaml_defaults: {
+        args: { profile: 'profile' },
+        call: function(req) {
+            const prof = req.args?.profile || '';
+            let path = '';
+            const msub = match(prof, /^subscription:([A-Za-z0-9_.\-]+)$/);
+            const mfile = match(prof, /^file:([A-Za-z0-9_.\-]+)$/);
+            if (msub) path = '/etc/concord/subscriptions/' + msub[1] + '.yaml';
+            else if (mfile) path = '/etc/concord/profiles/' + mfile[1];
+            if (!path || !access(path, 'r')) path = '/etc/concord/run/config.yaml';
+            if (!access(path, 'r')) return {};
+            const cache = load_ui_cache();
+            const prev = cache[path];
+            const meta = scan_yaml_meta(path, cache);
+            if (meta && prev != meta)
+                save_ui_cache(cache);
+            return meta?.scalars || {};
+        }
+    },
+    delete_profile: {
+        args: { name: 'name' },
+        call: function(req) {
+            const name = req.args?.name || '';
+            if (!match(name, /^[A-Za-z0-9_.\-]+\.(ya?ml)$/i))
+                return { ok: false, error: 'Invalid profile name' };
+            return { ok: unlink('/etc/concord/profiles/' + name) == true };
+        }
+    },
+    config_warnings: {
+        call: function() {
+            const config = cursor('/etc/config', null, '');
+            const selected = config && config.load('/etc/config/concord') ? config.get('concord', 'config', 'profile') : null;
+            const id = type(selected) == 'string' ? match(selected, /^subscription:([A-Za-z0-9_-]+)$/) : null;
+            const missing = id && config.get('concord', id[1]) != 'subscription' ?
+                [{ path: 'config.profile', code: 'subscription_reference_missing',
+                   message: 'The selected subscription no longer exists. Select the intended subscription in App Config and save.' }] : [];
+            const limit = 256 * 1024;
+            const contents = readfile('/etc/concord/run/config-check.json', limit + 1);
+            if (!contents)
+                return length(missing) ? { warnings: missing, total: length(missing) } : {};
+            if (length(contents) > limit)
+                return { warnings: missing, total: length(missing), truncated: true };
+            try {
+                const report = json(contents);
+                if (type(report?.warnings) == 'array') {
+                    const actionable = filter(report.warnings, (w) => type(w) == 'object' && w.level != 'info');
+                    const combined = [...missing, ...actionable];
+                    return length(combined) ? { warnings: slice(combined, 0, 100), total: length(combined) } : {};
+                }
+                if (type(report?.error) == 'string')
+                    return { error: length(missing) ? missing[0].message + ' ' + report.error : report.error };
+            } catch (error) {
+            }
+            return length(missing) ? { warnings: missing, total: length(missing) } : {};
+        }
+    },
+    status: {
+        call: function() {
+            const bus = connect();
+            const service = bus?.call('service', 'list', { name: 'concord' });
+            if (type(service) != 'object')
+                return { running: null };
+            const instances = service?.concord?.instances;
+            if (!instances?.concord?.running)
+                return { running: false };
+            const pid = instances.concord.pid;
+            const process = popen('/etc/concord/scripts/health.sh' + (type(pid) == 'int' && pid > 0 ? ' ' + pid : ''));
+            if (!process)
+                return { running: true, state: 'runtime-unavailable' };
+            const response = process.read('all');
+            process.close();
+            return { running: true, ...(response ? json(response) : { state: 'runtime-unavailable' }) };
+        }
+    },
+    action: {
+        args: { action: 'action' },
+        call: function(req) {
+            const action = req.args?.action;
+            if (action == 'clear-app-log' || action == 'clear-core-log') {
+                const path = action == 'clear-app-log' ? '/var/log/concord/app.log' : '/var/log/concord/core.log';
+                return { ok: system(['/usr/libexec/concord-log', '--clear', path]) == 0 };
+            }
+            if (index(['start', 'stop', 'restart', 'reload', 'enable', 'disable'], action) < 0)
+                return { ok: false };
+            return { ok: system(['/etc/init.d/concord', action]) == 0 };
+        }
+    },
+    cn_bypass_status: {
+        call: function() { return cn_bypass_command('status'); }
+    },
+    cn_bypass_schedule: {
+        args: { time: 'time' },
+        call: function(req) {
+            const time = req.args?.time;
+            if (type(time) != 'string' || length(time) > 256)
+                return { ok: false };
+            return cn_bypass_command('schedule ' + shell_quote(time));
+        }
+    },
+    check_update: {
+        call: function() {
+            const process = popen('/etc/concord/scripts/upgrade.sh check');
+            if (!process)
+                return { ok: false, error: 'Update check failed' };
+            const response = process.read('all');
+            process.close();
+            try {
+                return response ? json(response) : { ok: false, error: 'Update check failed' };
+            } catch (error) {
+                return { ok: false, error: 'Update check failed' };
+            }
+        }
+    },
+    upgrade_status: {
+        call: function() {
+            const process = popen('/etc/concord/scripts/upgrade.sh status');
+            if (!process)
+                return { state: 'idle' };
+            const response = process.read('all');
+            process.close();
+            try {
+                return response ? json(response) : { state: 'idle' };
+            } catch (error) {
+                return { state: 'idle' };
+            }
+        }
+    },
+    upgrade_app: {
+        args: { tag: 'tag' },
+        call: function(req) {
+            const tag = req.args?.tag || '';
+            if (tag != '' && !match(tag, /^v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/))
+                return { ok: false, error: 'Invalid release tag' };
+            const cmd = tag != '' ? '/etc/concord/scripts/upgrade.sh start ' + tag : '/etc/concord/scripts/upgrade.sh start';
+            const process = popen(cmd);
+            if (!process)
+                return { ok: false, error: 'Failed to start upgrade' };
+            const response = process.read('all');
+            process.close();
+            try {
+                return response ? json(response) : { ok: false, error: 'Failed to start upgrade' };
+            } catch (error) {
+                return { ok: false, error: 'Failed to start upgrade' };
+            }
+        }
+    },
+	version: {
+		call: function() {
+			let process;
+			let app = '';
+			if (system('command -v opkg >/dev/null 2>&1') == 0) {
+				process = popen('opkg list-installed luci-app-concord | cut -d " " -f 3');
+				if (process) {
+					app = trim(process.read('all'));
+					process.close();
+				}
+			} else if (system('command -v apk >/dev/null 2>&1') == 0) {
+				process = popen('apk list -I luci-app-concord | cut -d " " -f 1 | cut -d "-" -f 4-');
+				if (process) {
+					app = trim(process.read('all'));
+					process.close();
+				}
+			}
+			let core = '';
+			process = popen('/etc/concord/scripts/core.sh -v');
+			if (process) {
+				core = trim(process.read('all'));
+				process.close();
+			}
+			return { app: app, core: core };
+		}
+	},
+    profile: {
+        args: { defaults: {} },
+        call: function(req) {
+            if (!access('/etc/concord/run/config.yaml', 'r'))
+                return {};
+            const requested = req.args?.defaults ?? {};
+            const profile = load_profile();
+            const output = {};
+            for (let key in ['external-ui-name', 'external-controller', 'external-controller-tls', 'secret']) {
+                if (key in requested)
+                    output[key] = profile[key] ?? requested[key];
+            }
+            return output;
+        }
+    },
+	update_subscription: {
+		args: { section_id: 'section_id' },
+		call: function(req) {
+			let success = false;
+			const section_id = req.args?.section_id;
+			if (section_id) {
+				success = system(['/etc/init.d/concord', 'update_subscription', section_id]) == 0;
+			}
+			return { success: success };
+		}
+	},
+	api: {
+		args: { method: 'method', path: 'path', query: 'query', body: 'body' },
+		call: function(req) {
+			if (req.args?.method != 'POST' || req.args?.path != '/upgrade/ui')
+				return { message: 'unsupported action' };
+			const process = popen('/etc/concord/scripts/update-dashboard.sh');
+			if (!process)
+				return { message: 'dashboard update failed' };
+			const response = process.read('all');
+			process.close();
+			return response ? json(response) : { message: 'dashboard update failed' };
+		}
+	},
+	get_identifiers: {
+		call: function() {
+			const users = filter(get_users(), (x) => x != '');
+			const groups = filter(get_groups(), (x) => x != '');
+			const cgroups = filter(get_cgroups(), (x) => x != '' && index(x, 'services/concord') < 0);
+			return { users: users, groups: groups, cgroups: cgroups };
+		}
+	},
+	debug: {
+		call: function() {
+			const success = system('/etc/concord/scripts/debug.sh > /var/log/concord/debug.log') == 0;
+			return { success: success };
+		}
+	}
+};
+
+methods.overview = {
+    args: { flags: 'flags' },
+    call: function(req) {
+        const flags = req.args?.flags || '';
+        const res = {
+            status: methods.status.call(),
+            warnings: methods.config_warnings.call()
+        };
+        if (index(flags, 'v') >= 0) res.version = methods.version.call();
+        if (index(flags, 's') >= 0) res.stats = methods.profile_stats.call();
+        if (index(flags, 'u') >= 0) res.upgrade = methods.upgrade_status.call();
+        return res;
+    }
+};
+
+// Editor transactions are owned by the LuCI session and published by one rename.
+const editor_writes = {};
+let editor_serial = 0;
+const editor_expiry = 300;
+const editor_stage = "/etc/concord/.editor-staging";
+
+function editor_target(path) {
+    if (type(path) != 'string' || index(path, '\0') >= 0)
+        return null;
+    if (path != '/etc/concord/mixin.yaml' &&
+        !match(path, /^\/etc\/concord\/(profiles|subscriptions)\/[^/]+\.(yaml|yml)$/) &&
+        !match(path, /^\/etc\/concord\/run\/core\/providers\/(rule|proxy)\/[^/]+$/))
+        return null;
+    const dir = dirname(path);
+    const name = basename(path);
+    if (name == '.' || name == '..' || match(name, /^\.concord-edit-/) || realpath(dir) != dir)
+        return null;
+    const st = lstat(path);
+    return !st || st.type == 'file' ? path : null;
+}
+
+function discard_editor_write(id) {
+    const edit = editor_writes[id];
+    unlink(edit.temp);
+    delete editor_writes[id];
+}
+
+function publish_editor_write(edit) {
+    const subscriptions = '/etc/concord/subscriptions/';
+    let guard = null;
+    if (index(edit.target, subscriptions) == 0) {
+        guard = open(subscriptions + '.update.lock', 'a', 0600);
+        if (!guard || !guard.lock('xn') || lstat(subscriptions + '.update.pending')) {
+            if (guard) guard.close();
+            return false;
+        }
+    }
+    const staged = lstat(edit.temp);
+    const previous = lstat(edit.target);
+    let published = false;
+    if (staged?.type == 'file' && staged.size == edit.offset && editor_target(edit.path) == edit.target) {
+        if (edit.create) {
+            published = !previous && system(['/bin/ln', '-T', edit.temp, edit.target]) == 0;
+            if (published) unlink(edit.temp);
+        } else {
+            published = (!previous || (chown(edit.temp, previous.uid, previous.gid) &&
+                chmod(edit.temp, previous.mode & 0777))) && rename(edit.temp, edit.target);
+        }
+    }
+    if (guard) guard.close();
+    return published;
+}
+
+function apply_editor_write(args, sid) {
+    const now = time();
+    for (let id in keys(editor_writes))
+        if (editor_writes[id].expires <= now) discard_editor_write(id);
+
+    if (args.op == 'begin' || args.op == 'create') {
+        const target = editor_target(args.path);
+        if (!target) return { ok: false };
+        const create = args.op == 'create';
+        if (create && lstat(target)) return { ok: false, exists: true };
+        mkdir(editor_stage, 0700);
+        if (lstat(editor_stage)?.type != 'directory' || realpath(editor_stage) != editor_stage)
+            return { ok: false };
+        for (let name in lsdir(editor_stage, /^\.concord-edit-[0-9]+-[0-9]+$/) || []) {
+            const stale = editor_stage + '/' + name;
+            const st = lstat(stale);
+            if (st?.type == 'file' && st.mtime <= now - editor_expiry)
+                unlink(stale);
+        }
+        const id = sprintf('%d-%d', now, ++editor_serial);
+        const temp = editor_stage + '/.concord-edit-' + id;
+        const file = open(temp, 'wx', 0600);
+        if (!file) return { ok: false };
+        file.close();
+        editor_writes[id] = { sid, target, temp, create, path: args.path, expires: now + editor_expiry, offset: 0 };
+        return { ok: true, id };
+    }
+
+    const id = args.id;
+    if (type(id) != 'string' || !match(id, /^[0-9]+-[0-9]+$/))
+        return { ok: false };
+    const edit = editor_writes[id];
+    if (edit?.sid != sid) return { ok: false };
+    if (args.op == 'abort') {
+        discard_editor_write(id);
+        return { ok: true };
+    }
+    if (args.op == 'append' && args.offset === edit.offset && type(args.data) == 'string') {
+        const size = length(args.data);
+        const staged = lstat(edit.temp);
+        const file = size > 0 && staged?.type == 'file' && staged.size == edit.offset ? open(edit.temp, 'a') : null;
+        if (file) {
+            const written = file.write(args.data);
+            file.close();
+            if (written == size && lstat(edit.temp)?.size == edit.offset + size) {
+                edit.offset += size;
+                edit.expires = now + editor_expiry;
+                return { ok: true };
+            }
+        }
+    } else if (args.op == 'commit' && args.offset === edit.offset && publish_editor_write(edit)) {
+        delete editor_writes[id];
+        return { ok: true };
+    }
+    const exists = args.op == 'commit' && edit.create && !!lstat(edit.target);
+    discard_editor_write(id);
+    return { ok: false, exists };
+}
+
+function editor_write(req) {
+    const args = req.args;
+    const sid = args?.ubus_rpc_session;
+    if (type(sid) != 'string' || !match(sid, /^[a-f0-9]{32}$/))
+        return { ok: false };
+
+    const beginning = args.op == 'begin' || args.op == 'create';
+    if (!beginning && args.op != 'commit')
+        return apply_editor_write(args, sid);
+
+    const edit = editor_writes[args.id];
+    const path = beginning ? args.path : (edit?.sid == sid ? edit.path : null);
+    if (type(path) != 'string' || !editor_target(path))
+        return { ok: false };
+
+    // The same rpcd process serves session.access, so let its event loop dispatch it.
+    const bus = connect();
+    if (!bus) return { ok: false };
+    return bus.defer('session', 'access', {
+        ubus_rpc_session: sid, scope: 'file', object: path, function: 'write'
+    }, function(status, response) {
+        if (status == 0 && response?.access) {
+            req.reply(apply_editor_write(args, sid));
+        } else {
+            if (args.op == 'commit' && editor_writes[args.id]?.sid == sid)
+                discard_editor_write(args.id);
+            req.reply({ ok: false });
+        }
+    }) ?? { ok: false };
+}
+
+methods.editor_write = {
+    args: { op: '', id: '', path: '', data: '', offset: 0 },
+    call: editor_write
+};
+
+return { 'luci.concord': methods };

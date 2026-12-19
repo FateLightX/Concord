@@ -1,0 +1,11 @@
+/etc/concord/profiles/
+/etc/concord/subscriptions/
+/etc/concord/mixin.yaml
+/etc/concord/run/core/providers/rule/
+/etc/concord/run/core/providers/proxy/
+/etc/concord/run/core/rules/
+/etc/concord/run/core/proxies/
+/etc/concord/run/core/fake-ip.cache
+/etc/concord/run/core/fake-ip6.cache
+/etc/concord/run/selections.json
+/etc/concord/cn-bypass/

@@ -251,12 +251,43 @@ fetch_release_info() {
 check_space_kb() {
     dir="$1"
     need_kb="$2"
-    avail_kb=$(df -k "$dir" 2>/dev/null | awk 'NR==2 {print $4}')
+    avail_kb=$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print $4}')
     case "$avail_kb" in
-        ''|*[!0-9]*) return 0 ;;
+        ''|*[!0-9]*) return 1 ;;
     esac
     [ "$avail_kb" -ge "$need_kb" ]
 }
+
+overlay_required_kb() (
+    package_file=$1
+    case "$package_file" in
+        *.apk)
+            bytes=$(tar -xzOf "$package_file" .PKGINFO | awk '$1 == "size" && $2 == "=" {print $3; exit}')
+            listing=$("${CONCORD_APK_BIN:-apk}" info -L luci-app-concord) || listing=''
+            ;;
+        *.ipk)
+            bytes=$(tar -xzOf "$package_file" ./control.tar.gz | tar -xzOf - ./control |
+                awk '$1 == "Installed-Size:" {print $2; exit}')
+            listing=$("${CONCORD_OPKG_BIN:-opkg}" files luci-app-concord) || listing=''
+            ;;
+        *) return 1 ;;
+    esac
+    case "$bytes" in ''|0|*[!0-9]*) return 1 ;; esac
+
+    # Only package files actually occupying writable overlay blocks can be reclaimed.
+    package_blocks() {
+        while IFS= read -r path; do
+            case "${path#/}" in usr/*|www/*) ;; *) continue ;; esac
+            file="$OVERLAY_DIR/upper/${path#/}"
+            [ -f "$file" ] && [ ! -L "$file" ] || continue
+            du -k "$file"
+        done
+    }
+    old_kb=$(printf '%s\n' "$listing" | package_blocks | awk '{sum += $1} END {printf "%.0f", sum}')
+    growth=$(( (bytes + 1023) / 1024 - old_kb ))
+    [ "$growth" -ge 0 ] || growth=0
+    echo $((growth + 20480))
+)
 
 apk_world_constraints() {
     awk '/^luci-app-concord([<>=~@]|$)/' "$APK_WORLD"
@@ -403,11 +434,6 @@ run_worker() {
         write_state "error" "preflight" "Insufficient free space in /tmp" "$cur" "$latest" "$tag" "$asset" "0"
         exit 1
     fi
-    if [ -d "$OVERLAY_DIR" ] && ! check_space_kb "$OVERLAY_DIR" 20480; then
-        write_state "error" "preflight" "Insufficient free space in /overlay (need >= 20 MiB)" "$cur" "$latest" "$tag" "$asset" "0"
-        exit 1
-    fi
-
     write_state "running" "downloading" "Downloading package and checksums..." "$cur" "$latest" "$tag" "$asset" "$$"
     if ! curl -fsSL --connect-timeout 15 --max-time 300 --retry 2 \
         -H "User-Agent: concord-updater" \
@@ -434,6 +460,17 @@ run_worker() {
     if [ "$actual_sha" != "$expected_sha" ]; then
         write_state "error" "verifying" "SHA256 checksum mismatch" "$cur" "$latest" "$tag" "$asset" "0"
         exit 1
+    fi
+
+    if [ -d "$OVERLAY_DIR" ]; then
+        if ! required_kb=$(overlay_required_kb "$work_dir/$asset"); then
+            write_state "error" "preflight" "Could not read the package installed size" "$cur" "$latest" "$tag" "$asset" "0"
+            exit 1
+        fi
+        if ! check_space_kb "$OVERLAY_DIR" "$required_kb"; then
+            write_state "error" "preflight" "Insufficient free space in /overlay (need ${required_kb} KiB)" "$cur" "$latest" "$tag" "$asset" "0"
+            exit 1
+        fi
     fi
 
     write_state "running" "installing" "Installing package..." "$cur" "$latest" "$tag" "$asset" "$$"

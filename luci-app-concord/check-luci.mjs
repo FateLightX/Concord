@@ -10,7 +10,7 @@ const dashboardScript = dashboardIndex.match(/src="\.\/(assets\/index-[^"]+\.js)
 assert.ok(dashboardScript, 'Zashboard index must link to its application bundle');
 assert.ok((await readFile(dashboardDir + '/' + dashboardScript)).length > 0);
 assert.equal(await readlink(root + '/etc/concord/run/dashboard/current'), 'bundled');
-const dashboardPatches = JSON.parse(await readFile(root + '/usr/share/concord/dashboard-patches.json', 'utf8'));
+const dashboardPatches = JSON.parse(await readFile(root + '/usr/share/concord/dashboard-patches-v2.json', 'utf8'));
 const dashboardScripts = await Promise.all((await readdir(dashboardDir + '/assets'))
     .filter((name) => name.endsWith('.js'))
     .map((name) => readFile(dashboardDir + '/assets/' + name, 'utf8')));
@@ -31,11 +31,15 @@ const menu = JSON.parse(await readFile(root + '/usr/share/luci/menu.d/luci-app-c
 const acl = JSON.parse(await readFile(root + '/usr/share/rpcd/acl.d/luci-app-concord.json'));
 const packageConfig = await readFile(root + '/etc/config/concord', 'utf8');
 assert.doesNotMatch(packageConfig, /nikki/i);
+assert.match(packageConfig, /list 'cgroup' 'services\/tailscale'/);
 assert.match(packageConfig, /option 'tun_device' 'concord'/);
 assert.match(packageConfig, /option 'cgroup_name' 'concord'/);
-assert.match(packageConfig, /https:\/\/github\.com\/Starfie1d1272\/zashboard\/releases\/latest\/download\/dist-no-fonts\.zip/);
+assert.match(packageConfig, /https:\/\/github\.com\/Starfie1d1272\/zashboard\/releases\/latest\/download\/dist\.zip/);
 assert.match(packageConfig, /option 'geox_auto_update' '1'/);
 assert.match(packageConfig, /option 'geox_update_interval' '24'/);
+assert.match(packageConfig, /option 'dns_fallback_filter' '0'/);
+assert.match(packageConfig, /option 'dns_fallback_filter_geoip' '1'/);
+assert.match(packageConfig, /option 'dns_fallback_filter_geoip_code' 'CN'/);
 assert.equal(menu['admin/services/concord'].title, 'Concord');
 assert.deepEqual(menu['admin/services/concord/config'].action, { type: 'view', path: 'concord/app' });
 const coreDir = root + '/usr/libexec/concord';
@@ -376,6 +380,20 @@ console.log('PASS service state distinguishes running, stopped and unavailable, 
 const nativeMixinSrc = await readFile(resources + '/view/concord/mixin.js', 'utf8');
 for (const ignored of ['api_tls_ech_key', 'tun_gso_max_size', 'geoip_format', 'geodata_loader', 'geoip_dat_url', 'tun_stack'])
     assert.doesNotMatch(nativeMixinSrc, new RegExp(ignored));
+for (const option of ['dns_fallback_filter', 'dns_fallback_filter_geoip', 'dns_fallback_filter_geoip_code',
+    'dns_fallback_filter_geosite', 'dns_fallback_filter_ipcidr', 'dns_fallback_filter_domain'])
+    assert.match(nativeMixinSrc, new RegExp(option));
+const serviceInit = await readFile(root + '/etc/init.d/concord', 'utf8');
+assert.match(serviceInit, /keys\s*\|\s*all_c/);
+for (const key of ['mode', 'proxies', 'proxy-providers', 'proxy-groups', 'rule-providers', 'rules', 'sub-rules'])
+    assert.match(serviceInit, new RegExp(`\\. == "${key}"`));
+for (const key of ['dns', 'tun', 'listeners', 'external-controller', 'memory-watchdog'])
+    assert.doesNotMatch(serviceInit, new RegExp(`\\. == "${key}"`));
+assert.match(serviceInit, /Profile may only contain node and routing settings/);
+assert.match(serviceInit, /del\(\.dns\."fallback-filter"\)/);
+const runtimeMixin = await readFile(root + '/etc/concord/ucode/mixin.uc', 'utf8');
+assert.match(runtimeMixin, /config\['dns'\]\['fallback-filter'\]/);
+assert.match(runtimeMixin, /dns_fallback_filter_geosite/);
 const nativeAppSrc = await readFile(resources + '/view/concord/app.js', 'utf8');
 for (const ignored of ['test_profile', 'environment_variable', 'env_go_max_procs', 'env_go_mem_limit',
     'env_safe_paths', 'env_disable_loopback_detector', 'env_disable_quic_go_gso',
@@ -383,6 +401,7 @@ for (const ignored of ['test_profile', 'environment_variable', 'env_go_max_procs
     assert.doesNotMatch(nativeAppSrc, new RegExp(ignored));
 assert.doesNotMatch(nativeAppSrc, /Modern UI|Classic UI|concord_ui_mode/);
 const nativeProfileSrc = await readFile(resources + '/view/concord/profile.js', 'utf8');
+assert.match(nativeProfileSrc, /Only node and routing settings are accepted in uploaded profiles and subscriptions/);
 assert.match(nativeProfileSrc, /addSubscription\.call\(this,\s*ev,\s*concordHelpers\.subscriptionSectionName\(\)\)/);
 assert.match(nativeProfileSrc, /form\.DummyValue,\s*'update'/);
 assert.match(nativeProfileSrc, /concordHelpers\.formatShortStamp\(uci\.get\('concord',\s*section_id,\s*'update'\),\s*true\)/);
@@ -630,6 +649,11 @@ const beforeYaml = new Promise((resolve) => setImmediate(resolve, 'YAML was requ
 const classicMixinData = await Promise.race([classicMixinView.load(), beforeYaml]);
 assert.notEqual(classicMixinData, 'YAML was required', 'classic mixin load must finish before YAML metadata');
 assert.equal(await classicMixinView.render(classicMixinData), 'rendered');
+assert.deepEqual(classicMixinOpts.get('ui_url').vallist, ['Zashboard', 'MetaCubeXD']);
+assert.deepEqual(classicMixinOpts.get('ui_url').keylist, [
+    'https://github.com/Starfie1d1272/zashboard/releases/latest/download/dist.zip',
+    'https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip',
+]);
 const classicMixedPort = classicMixinWidgets.get('mixed_port');
 classicMixedPort.value = '12345';
 resolveClassicYaml({

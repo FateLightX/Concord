@@ -21,7 +21,25 @@
 
 OpenWrt 安装包标识为 `luci-app-concord`。
 
-构建脚本、包文件、测试和上游补丁统一放在 [`luci-app-concord/`](luci-app-concord/) 目录中。常规流程从 Nikki-Concord Release 的 OpenWrt 安装包提取已编译核心，不在本机编译核心：进入该目录后运行 `python3 update-assets.py` 和 `python3 fetch-core.py aarch64-unknown-linux-musl`。x86_64 包使用 `python3 fetch-core.py x86_64-unknown-linux-musl --output-dir build/x86_64`。提取器会验证上游包 SHA-256、核心版本和 ELF 架构。`build-core.sh` 仅保留为可选的源码开发流程。
+构建脚本、包文件、测试和上游补丁统一放在 [`luci-app-concord/`](luci-app-concord/) 目录中。发布包使用仓库内的多文件面板更新补丁。进入该目录后运行 `python3 update-assets.py`，再按目标运行 `./build-core.sh aarch64-unknown-linux-musl` 或 `./build-core.sh x86_64-unknown-linux-musl`。两个目标的产物分别位于 `build/` 和 `build/x86_64/`。
+
+Concord 的服务脚本、LuCI 页面、RPC 和翻译源码直接维护在 `luci-app-concord/files/`。准备好核心与内置资源后，可从源码快照离线生成安装树。
+
+### 构建与校验
+
+以下示例生成 x86_64 安装包。构建 aarch64 时使用 `--cpu aarch64`、`build/concord.gz` 和 `aarch64_cortex-a53`。
+
+```sh
+cd luci-app-concord
+python3 update-assets.py
+./build-core.sh x86_64-unknown-linux-musl
+root=$(mktemp -d)
+python3 build-root.py "$root" --cpu x86_64 --core build/x86_64/concord.gz
+python3 pack.py "$root" luci-app-concord-0.1.0-r58_x86_64.ipk
+node check-luci.mjs "$root"
+```
+
+`build-root.py` 生成离线安装树，`pack.py` 生成 IPK 或 APK，`check-luci.mjs` 检查 LuCI、RPC、资源和配置接线。安装包版本写在输出文件名中，发布新版本时应同步更新这个版本号。
 
 核心更新通过 LuCI 检查新版应用包并一并升级核心。
 「检查应用及 Concord 核心更新」会通过现有升级器安装新版 `luci-app-concord` 包，包内附带匹配的 Concord 核心，所以核心随包更新。
@@ -62,14 +80,33 @@ OpenWrt 安装包标识为 `luci-app-concord`。
 
 ## 注意事项
 
-完整协议与字段差异见 [Concord 上游兼容性说明](https://github.com/concord-net/concord/blob/3eb1c48768551095ed85057169bfd1ab760c0261/docs/compatibility.md)。
+完整协议与字段差异见 [Concord 上游兼容性说明](https://github.com/concord-net/concord/blob/62ba5f98e7de41dc517dc0166fa4b15f241a26c4/docs/compatibility.md)。
+
+### 上传配置与 LuCI 设置
+
+LuCI 的上传 profile 和订阅只接受节点与分流相关的顶层字段。允许的字段包括 `mode`、`proxies`、`proxy-providers`、`proxy-groups`、`rule-providers`、`rules` 和 `sub-rules`。上传文件会在应用前校验，包含 `dns`、`tun`、端口、监听器或控制器等服务级字段时会被拒绝。
+
+服务级参数由 LuCI 的 Mixin Config 管理。DNS Config 中的 **Overwrite Fallback Filter** 默认关闭。启用后可以显式配置 GeoIP、国家代码、GeoSite、IP CIDR 和域名过滤，并覆盖上传 profile 中的 `dns.fallback-filter`。这样使用 fallback DNS 时可以明确设置 Concord 与 Mihomo 之间的默认差异。
+
+最小的上传 profile 可以只包含节点、策略组和规则。
+
+```yaml
+proxies:
+  # 节点列表
+proxy-groups:
+  # 策略组
+rules:
+  - MATCH,DIRECT
+```
+
+安装包默认关闭 Concord 服务，默认 profile 指向示例订阅地址。首次使用时请在 LuCI 中填写真实订阅地址，或上传本地 profile 后选择对应文件。
 
 - **绕过大陆 IP**：LuCI「代理配置 → 绕过」显示 CNIP 和 CNIPv6 来源，可按路由器本地时间设定每日更新。两份规则来自同一清单，分别按地址族载入。
 - **本机代理与自定义防火墙**。Concord 保留 `ct mark` 的 `0x40000000` 位，用于本机 TCP TPROXY 下 Concord 出站连接的旁路，以及本机 TCP TPROXY 或 TUN 下订阅直连重试的旁路。订阅直连下载进程使用组 ID `9913`。共存的防火墙规则应保留该连接标记位，在连接标记和数据包标记之间仅复制自己使用的位。其他服务应使用自己的组 ID。
 - **面板与自动分级重载**：对外监听控制器须配置 API 密钥。更新 Zashboard 时会校验 Concord 适配，不兼容的更新会保留现有面板。重载默认按变更范围自动选择热重载（节点/订阅/策略组/分流规则）、原子更新 nftables（防火墙规则）、重建路由（策略路由）或带过渡守护表的完整重启（TUN/控制器/procd 关键变更）；此前关闭旧版 `fast_reload` 的用户在升级后也会默认进入自动模式，如需每次重载都强制完整重启，可在界面开启「始终完整重启」（`option force_restart '1'`）。
 - **内置 GeoX 和 Zashboard GeoIP 数据**：`update-assets.py` 刷新时会下载并校验 MetaCubeX 最新 GeoSite、GeoIP、ASN 数据，以及 Zashboard 最新版、GeoLite2 Country 和 DB-IP City 数据。构建包会携带这些快照，Concord 首次准备核心目录时校验并安装 GeoSite、GeoIP 和 ASN 数据，默认每 24 小时自动检查 GeoX 更新。Zashboard 默认从面板本地数据文件读取国家、ASN 和城市库。完整快照约 **85 MB**，其中 DB-IP City 压缩文件约 **57 MB**。
 
-核心版本、二进制 SHA-256 和预编译核心的上游 Release 来源会写入安装包元数据。核心源基线和本项目适配补丁位于 `luci-app-concord/core/`。源码开发时可用 `build-core.sh` 按每个目标架构构建 musl 核心。
+安装包元数据记录核心版本、二进制 SHA-256 和上游源码提交。核心基线和 OpenWrt 补丁位于 `luci-app-concord/core/`。
 
 ---
 
@@ -79,4 +116,4 @@ OpenWrt 安装包标识为 `luci-app-concord`。
 | :--- | :--- | :--- |
 | [**OpenWrt Nikki**](https://github.com/nikkinikki-org/OpenWrt-nikki) | 服务脚本与 LuCI 基础实现 | 以 v1.26.2 为移植基线，适配合入 v1.27.0 的 TUN 重建路由恢复 hotplug、nftables set flags 与 sysupgrade 缓存保留修复；运行时配置和服务命名空间为 Concord |
 | [**Concord**](https://github.com/concord-net/concord) | Rust 网络内核 | 固定上游提交与本项目补丁位于 `luci-app-concord/core/`，第三方许可随源码保留 |
-| [**Starfie1d1272/Zashboard v3.31.0**](https://github.com/Starfie1d1272/zashboard/releases/tag/v3.31.0) | 内置网页面板 | 使用其 `dist-no-fonts.zip`，保留 MIT 许可与第三方声明 |
+| [**Starfie1d1272/Zashboard v3.31.0**](https://github.com/Starfie1d1272/zashboard/releases/tag/v3.31.0) | 内置网页面板 | 使用其 `dist.zip`，保留 MIT 许可与第三方声明 |

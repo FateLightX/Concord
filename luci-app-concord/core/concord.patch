@@ -2577,6 +2577,91 @@ index 4cd80e6..975e37b 100644
          &Default::default(),
      )
      .unwrap();
+diff --git a/crates/engine/src/engine/setup.rs b/crates/engine/src/engine/setup.rs
+new file mode 100644
+index 00000000..bd6ae4ec
+--- /dev/null
++++ b/crates/engine/src/engine/setup.rs
+@@ -0,0 +1,79 @@
++use concord_inbound::ReservedListeners;
++
++use super::reconcile::DnsReservation;
++use super::Engine;
++use crate::apply::{Applied, listen_spec};
++use crate::dns_server::listen_address;
++use crate::error::Failure;
++
++#[derive(Default)]
++pub(super) struct ReloadSockets {
++    pub(super) dns: DnsReservation,
++    pub(super) inbound: ReservedListeners,
++}
++
++impl Engine {
++    pub(super) async fn prepare_reload_sockets(
++        &self,
++        applied: &Applied,
++    ) -> Result<ReloadSockets, Failure> {
++        let mut sockets = ReloadSockets::default();
++        if self.is_running() {
++            let spec = listen_spec(&applied.general);
++            let mut retiring = ReservedListeners::default();
++            let mut dns = self.reserve_dns(applied).await;
++            if let Err(err) = &dns
++                && err.kind() == std::io::ErrorKind::AddrInUse
++                && let Ok(address) = listen_address(&applied.dns_listen)
++            {
++                retiring = self
++                    .listeners
++                    .release_for_dns(&spec, applied.inbounds.listeners.clone(), address)
++                    .await;
++                if retiring.has_released() {
++                    dns = self.reserve_dns(applied).await;
++                }
++            }
++            sockets.dns = match dns {
++                Ok(dns) => dns,
++                Err(err) => {
++                    self.listeners.restore_reserved(retiring).await;
++                    return Err(err.into());
++                }
++            };
++            let mut listeners = self
++                .listeners
++                .reserve_reload(&spec, applied.inbounds.listeners.clone())
++                .await;
++            if let Err(err) = &listeners
++                && err.source.kind() == std::io::ErrorKind::AddrInUse
++                && self
++                    .release_conflicting_dns(&mut sockets.dns, applied, &err.addr)
++                    .await
++            {
++                listeners = self
++                    .listeners
++                    .reserve_reload(&spec, applied.inbounds.listeners.clone())
++                    .await;
++            }
++            sockets.inbound = match listeners {
++                Ok(mut reserved) => {
++                    reserved.include_released(retiring);
++                    reserved
++                }
++                Err(err) => {
++                    self.restore_dns(sockets.dns).await;
++                    self.listeners.restore_reserved(retiring).await;
++                    return Err(std::io::Error::new(err.source.kind(), err).into());
++                }
++            };
++        }
++        Ok(sockets)
++    }
++
++    pub(super) async fn restore_reload_sockets(&self, mut sockets: ReloadSockets) {
++        sockets.dns.close_candidate();
++        self.listeners.restore_reserved(sockets.inbound).await;
++        self.restore_dns(sockets.dns).await;
++    }
++}
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
 index 4668c84..5cccfb2 100644
 --- a/crates/engine/src/engine/update.rs

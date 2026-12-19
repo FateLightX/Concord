@@ -21,7 +21,25 @@ This package ports [OpenWrt Nikki](https://github.com/nikkinikki-org/OpenWrt-nik
 
 The OpenWrt package identifier is `luci-app-concord`.
 
-Build scripts, package files, tests, and upstream patches are grouped under [`luci-app-concord/`](luci-app-concord/). The regular workflow extracts the prebuilt core from an OpenWrt package in a Nikki-Concord Release. From that directory, run `python3 update-assets.py` and `python3 fetch-core.py aarch64-unknown-linux-musl`. For x86_64, run `python3 fetch-core.py x86_64-unknown-linux-musl --output-dir build/x86_64`. The importer verifies the upstream package SHA-256, core version and ELF architecture. `build-core.sh` remains an optional source-development workflow.
+Build scripts, package files, tests, and upstream patches are grouped under [`luci-app-concord/`](luci-app-concord/). Run `python3 update-assets.py` there, then `./build-core.sh aarch64-unknown-linux-musl` or `./build-core.sh x86_64-unknown-linux-musl` to build the core with the multi-file dashboard updater. Outputs are in `build/` and `build/x86_64/`, respectively.
+
+The Concord service scripts, LuCI views, RPC module, and translations are maintained in `luci-app-concord/files/`. With the core and bundled assets available, the install tree can be staged offline from a source snapshot.
+
+### Build and verify
+
+The following example builds an x86_64 package. For aarch64, use `--cpu aarch64`, `build/concord.gz`, and `aarch64_cortex-a53`.
+
+```sh
+cd luci-app-concord
+python3 update-assets.py
+./build-core.sh x86_64-unknown-linux-musl
+root=$(mktemp -d)
+python3 build-root.py "$root" --cpu x86_64 --core build/x86_64/concord.gz
+python3 pack.py "$root" luci-app-concord-0.1.0-r58_x86_64.ipk
+node check-luci.mjs "$root"
+```
+
+`build-root.py` stages an offline install tree, `pack.py` creates an IPK or APK, and `check-luci.mjs` checks the LuCI views, RPC module, bundled resources, and configuration wiring. The package version comes from the output filename and should be updated for each release.
 
 LuCI checks for a new app package and upgrades the bundled core with it.
 **Check App & Concord Core Update** uses the existing updater to install a new `luci-app-concord` package, which carries the matching Concord core. The core therefore updates with the package.
@@ -62,14 +80,33 @@ The comparison below records RSS, request completion, and throughput for both de
 
 ## Notes
 
-Full protocol and field list: [Concord compatibility](https://github.com/concord-net/concord/blob/3eb1c48768551095ed85057169bfd1ab760c0261/docs/compatibility.md).
+Full protocol and field list are described in [Concord compatibility](https://github.com/concord-net/concord/blob/62ba5f98e7de41dc517dc0166fa4b15f241a26c4/docs/compatibility.md).
+
+### Uploaded profiles and LuCI settings
+
+LuCI uploads and subscriptions accept only top-level fields for nodes and routing. The allowed fields are `mode`, `proxies`, `proxy-providers`, `proxy-groups`, `rule-providers`, `rules`, and `sub-rules`. Each file is checked before it is applied. A file containing service-level fields such as `dns`, `tun`, ports, listeners, or controllers is rejected.
+
+Service-level parameters are managed by LuCI's Mixin Config. **Overwrite Fallback Filter** is disabled by default under DNS Config. When enabled, it exposes GeoIP, country code, GeoSite, IP CIDR, and domain filters, and replaces `dns.fallback-filter` from the uploaded profile. This makes the Concord and Mihomo fallback DNS defaults explicit.
+
+A minimal uploaded profile can contain only nodes, proxy groups, and rules.
+
+```yaml
+proxies:
+  # node list
+proxy-groups:
+  # proxy groups
+rules:
+  - MATCH,DIRECT
+```
+
+The package disables the Concord service by default and points the default profile at a placeholder subscription URL. Enter a real subscription URL in LuCI, or upload and select a local profile before first use.
 
 - **Mainland China IP bypass**: LuCI shows the CNIP and CNIPv6 sources under Proxy Config → Bypass and can refresh the lists daily at a chosen router-local time. Both sets use the same upstream list, split by address family.
 - **Router-local proxying with custom firewall rules**. Concord reserves bit `0x40000000` of `ct mark` to bypass its own outbound connections under local TCP TPROXY and direct subscription retries under local TCP TPROXY or TUN. Direct subscription download processes use group ID `9913`. Other firewall rules should preserve this connection-mark bit and copy only their own bits between connection and packet marks. Other services should use their own group IDs.
 - **Dashboard & Automatic Tiered Reload**: Non-loopback controllers require an API secret. Zashboard updates are checked for Concord compatibility, and a rejected update leaves the current dashboard in place. Reloads now automatically choose hot reload (nodes/subscriptions/groups/rules), atomic nftables update (firewall rules), route refresh (routing options), or a guarded full restart (TUN/controller/procd changes). Upgrading users who previously left legacy `fast_reload` disabled will also enter automatic mode by default; enable **Always Full Restart** (`option force_restart '1'`) if you want every reload to perform a full restart.
 - **Bundled GeoX and Zashboard GeoIP data**: `update-assets.py` refreshes and verifies the latest MetaCubeX GeoSite, GeoIP and ASN files, the latest Zashboard release, and its GeoLite2 Country and DB-IP City databases. Packages include these snapshots. Concord seeds its persistent core data directory on first use and checks GeoX updates every 24 hours by default. Zashboard reads its default country, ASN and city databases from local dashboard assets. The full snapshot is about **85 MB**, including roughly **57 MB** for compressed DB-IP City data.
 
-The package records the core version, binary SHA-256, and the upstream Release provenance for imported cores. The source baseline and OpenWrt patches live under `luci-app-concord/core/`. Source development can build the musl core for each target architecture with `build-core.sh`.
+The package records the core version, binary SHA-256, and upstream source revision. The source baseline and OpenWrt patches live under `luci-app-concord/core/`.
 
 ---
 
@@ -79,4 +116,4 @@ The package records the core version, binary SHA-256, and the upstream Release p
 | :--- | :--- | :--- |
 | [**OpenWrt Nikki**](https://github.com/nikkinikki-org/OpenWrt-nikki) | Service scripts and LuCI base | Port based on v1.26.2, with v1.27.0's TUN route-restore hotplug, nftables set flags, and sysupgrade cache-retention fixes adapted; runtime configuration and service namespaces use Concord |
 | [**Concord**](https://github.com/concord-net/concord) | Rust network core | Pinned revision and patches under `luci-app-concord/core/`; third-party licenses retained |
-| [**Starfie1d1272/Zashboard v3.31.0**](https://github.com/Starfie1d1272/zashboard/releases/tag/v3.31.0) | Bundled web dashboard | Uses `dist-no-fonts.zip`; MIT license and third-party notices retained |
+| [**Starfie1d1272/Zashboard v3.31.0**](https://github.com/Starfie1d1272/zashboard/releases/tag/v3.31.0) | Bundled web dashboard | Uses `dist.zip`; MIT license and third-party notices retained |
